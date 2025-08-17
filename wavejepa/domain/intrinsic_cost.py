@@ -400,22 +400,70 @@ class DoomIntrinsicCost(BaseIntrinsicCost):
         """Compute ViZDoom-specific intrinsic cost."""
         cost = 0.0
         
-        # Damage penalty (immediate survival cost)
-        damage_taken = info.get("damage_taken", 0.0)
+        # Damage penalty (immediate survival cost) - handle both cases
+        damage_taken = info.get("damage_taken", info.get("DAMAGE_TAKEN", 0.0))
         cost += self.w_damage * damage_taken * self.damage_scale
         
-        # Ammo usage penalty (resource conservation)
-        ammo_used = info.get("ammo_used", 0.0)
+        # Ammo usage penalty (resource conservation) - handle both cases
+        ammo_used = info.get("ammo_used", info.get("AMMO2", 0.0))
         cost += self.w_ammo * ammo_used * self.ammo_scale
+        
+        # Health penalty (survival cost) - handle both cases
+        health = info.get("health", info.get("HEALTH", 100.0))
+        if health < 100.0:
+            health_penalty = self.w_position * (100.0 - health) * 0.01
+            cost += health_penalty
+        
+        # Kill count bonus (negative cost for kills)
+        kill_count = info.get("kill_count", info.get("KILLCOUNT", 0.0))
+        if kill_count > 0:
+            kill_bonus = -self.w_position * kill_count * 0.1
+            cost += kill_bonus
         
         # Visual stagnation penalty (encourages exploration/movement)
         frame_delta = info.get("frame_delta", 0.0)
+        # Handle tensor case
+        if isinstance(frame_delta, torch.Tensor):
+            frame_delta = frame_delta.mean().item()
         if frame_delta < self.stall_thresh:
             stall_penalty = self.w_stall * (self.stall_thresh - frame_delta)
             cost += stall_penalty
         
         # Scenario-specific penalties
         cost += self._scenario_specific_cost(info)
+        
+        return cost
+    
+    def __call__(self, info: Dict[str, Any], frame_delta: Optional[torch.Tensor] = None, enemy_logit: Optional[torch.Tensor] = None) -> IntrinsicCost:
+        """Callable interface for computing cost.
+        
+        Args:
+            info: Game info dictionary
+            frame_delta: Optional frame difference tensor
+            enemy_logit: Optional enemy detection logit
+            
+        Returns:
+            Computed intrinsic cost
+        """
+        # Update info with additional parameters if provided
+        if frame_delta is not None:
+            if isinstance(frame_delta, torch.Tensor):
+                info["frame_delta"] = frame_delta.mean().item()  # Convert to scalar
+            else:
+                info["frame_delta"] = frame_delta
+                
+        if enemy_logit is not None:
+            if isinstance(enemy_logit, torch.Tensor):
+                info["enemy_detected"] = enemy_logit.sigmoid().mean().item()  # Convert to probability
+            else:
+                info["enemy_detected"] = enemy_logit
+                
+        return self._compute_doom_cost(info)
+    
+    @property
+    def scenario(self) -> str:
+        """Get the scenario preset."""
+        return self.preset
         
         return float(cost)
     

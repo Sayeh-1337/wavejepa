@@ -49,8 +49,9 @@ class TestVizDoomEnv:
         assert obs.dtype == np.uint8
         assert 0 <= obs.min() <= obs.max() <= 255
         
-        # Check info keys
-        expected_keys = {"health", "ammo", "damage_taken", "ammo_used", "frame_delta"}
+        # Check info keys (environment returns additional tracking info)
+        expected_keys = {"health", "ammo", "damage_taken", "ammo_used", "frame_delta", 
+                        "prev_health", "prev_ammo", "episode_step", "ic_preset"}
         assert set(info.keys()) == expected_keys
         
         # Check initial values
@@ -87,8 +88,9 @@ class TestVizDoomEnv:
             assert isinstance(terminated, bool)
             assert isinstance(truncated, bool)
             
-            # Check info keys
-            expected_keys = {"health", "ammo", "damage_taken", "ammo_used", "frame_delta"}
+            # Check info keys (environment returns additional tracking info)
+            expected_keys = {"health", "ammo", "damage_taken", "ammo_used", "frame_delta", 
+                            "prev_health", "prev_ammo", "episode_step", "ic_preset"}
             assert set(next_info.keys()) == expected_keys
             
             # Check info values

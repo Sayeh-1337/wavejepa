@@ -43,7 +43,14 @@ class MultiActionSpaceAdapter:
     
     def __init__(self, n_buttons: int = 7, mutex_groups: List[List[int]] = None, device: str = "cpu"):
         self.n_buttons = n_buttons
-        self.mutex_groups = mutex_groups or DOOM_MUTEX_GROUPS
+        # Filter mutex groups to only include valid button indices
+        if mutex_groups is None:
+            mutex_groups = DOOM_MUTEX_GROUPS
+        self.mutex_groups = [
+            [btn for btn in group if btn < n_buttons]
+            for group in mutex_groups
+            if any(btn < n_buttons for btn in group)
+        ]
         self.device = device
         
     def sample(self, batch: int, horizon: int, device: str = None) -> torch.Tensor:
@@ -150,6 +157,8 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         multi_binary: bool = False,
         n_buttons: int = 7,
         skill_library = None,
+        skills_library = None,
+        llm_controller = None,
     ) -> None:
         """Initialize MPC planner."""
         self.world_model = world_model
@@ -160,7 +169,8 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         self.device = device
         self.multi_binary = multi_binary
         self.n_buttons = n_buttons
-        self.skill_library = skill_library
+        self.skill_library = skill_library or skills_library
+        self.llm_controller = llm_controller
         
         # Set random seed
         if seed is not None:
@@ -282,11 +292,11 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         candidates = []
         
         # Generate hint-based candidates if available (25-50% of total)
-        hint_ratio = 0.3 if self.plan_hints else 0.0
+        hint_ratio = 0.3 if (self.plan_hints or self.llm_controller) else 0.0
         num_hint = int(num_candidates * hint_ratio)
         
         if num_hint > 0:
-            hint_candidates = self._generate_hint_candidates(horizon, num_hint)
+            hint_candidates = self._generate_hint_candidates(latent, horizon, num_hint)
             candidates.extend(hint_candidates)
             logger.debug(f"Generated {len(hint_candidates)} hint-based candidates")
         
@@ -342,6 +352,31 @@ class MPCPlanner(Planner, CEMPlannerMixin):
                 candidates.append(sequence)
         
         return candidates[:num_candidates]
+    
+    def _sample_actions(self, batch_size: int, horizon: int) -> torch.Tensor:
+        """Sample action sequences for testing.
+        
+        Args:
+            batch_size: Number of sequences to sample
+            horizon: Length of each sequence
+            
+        Returns:
+            Action tensor of shape (batch_size, horizon, n_buttons) for multi-binary
+            or (batch_size, horizon) for discrete
+        """
+        if self.multi_binary:
+            # Multi-binary action sampling
+            actions = self.action_adapter.sample(batch_size, horizon, self.device)
+            return actions  # Shape: (batch_size, horizon, n_buttons)
+        else:
+            # Discrete action sampling
+            actions = torch.randint(
+                0, self.action_space_size, 
+                (batch_size, horizon), 
+                dtype=torch.long, 
+                device=self.device
+            )
+            return actions  # Shape: (batch_size, horizon)
     
     def _cem_refinement(
         self,
@@ -492,16 +527,60 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         self.plan_hints = sketch
         logger.debug(f"Plan hints set: {len(sketch.steps)} steps, notes: {sketch.notes}")
 
-    def _generate_hint_candidates(self, horizon: int, num_hint_candidates: int) -> List[ActionSequence]:
+    def _generate_hint_candidates(self, latent: LatentGrid, horizon: int, num_hint_candidates: int) -> List[ActionSequence]:
         """Generate candidates seeded from LLM plan hints.
         
         Args:
+            latent: Current latent state
             horizon: Planning horizon
             num_hint_candidates: Number of hint-based candidates to generate
             
         Returns:
             List of action sequences based on plan hints
         """
+        candidates = []
+        
+        # Try to get hints from LLM controller first
+        if self.llm_controller and hasattr(self.llm_controller, 'get_plan_hint'):
+            try:
+                # Create a mock game state from latent (this is a simplified approach)
+                # In a real implementation, you'd extract game state from latent
+                game_state = {
+                    "health": 100,  # Default values - in practice these would come from latent
+                    "ammo": 50,
+                    "enemies_visible": True,
+                    "scenario": "default"
+                }
+                
+                hint = self.llm_controller.get_plan_hint(game_state)
+                if hint and "actions" in hint:
+                    # Generate candidates based on LLM hint
+                    for _ in range(num_hint_candidates):
+                        sequence = []
+                        for t in range(horizon):
+                            if t < len(hint["actions"]):
+                                action_name = hint["actions"][t]
+                                # Convert action name to multi-binary or discrete action
+                                if self.multi_binary:
+                                    action = self._action_name_to_multi_binary(action_name)
+                                else:
+                                    action = self._action_name_to_discrete(action_name)
+                                sequence.append(action)
+                            else:
+                                # Fill remaining timesteps with random actions
+                                if self.multi_binary:
+                                    action = [0] * self.n_buttons
+                                    active_button = random.randint(0, self.n_buttons - 1)
+                                    action[active_button] = 1
+                                    sequence.append(np.array(action))
+                                else:
+                                    sequence.append(random.randint(0, self.action_space_size - 1))
+                        candidates.append(sequence)
+                    return candidates
+            except Exception as e:
+                logger.warning(f"Failed to get LLM hint: {e}")
+        
+        # Fall back to pre-set plan hints
         if not self.plan_hints or not self.plan_hints.steps:
             return []
         
@@ -556,3 +635,40 @@ class MPCPlanner(Planner, CEMPlannerMixin):
             candidates.append(sequence)
         
         return candidates
+    
+    def _action_name_to_multi_binary(self, action_name: str) -> np.ndarray:
+        """Convert action name to multi-binary action array."""
+        # Default action mapping (can be customized based on button configuration)
+        action_mapping = {
+            "MOVE_LEFT": 0,
+            "MOVE_RIGHT": 1,
+            "MOVE_FORWARD": 2,
+            "MOVE_BACKWARD": 3,
+            "TURN_LEFT": 4,
+            "TURN_RIGHT": 5,
+            "ATTACK": 6,
+            "USE": 7
+        }
+        
+        action = np.zeros(self.n_buttons)
+        if action_name in action_mapping:
+            button_idx = action_mapping[action_name]
+            if button_idx < self.n_buttons:
+                action[button_idx] = 1
+        return action
+    
+    def _action_name_to_discrete(self, action_name: str) -> int:
+        """Convert action name to discrete action index."""
+        # Default action mapping
+        action_mapping = {
+            "MOVE_LEFT": 0,
+            "MOVE_RIGHT": 1,
+            "MOVE_FORWARD": 2,
+            "MOVE_BACKWARD": 3,
+            "TURN_LEFT": 4,
+            "TURN_RIGHT": 5,
+            "ATTACK": 6,
+            "USE": 7
+        }
+        
+        return action_mapping.get(action_name, 0) % self.action_space_size

@@ -165,6 +165,7 @@ class PlannerConfig(BaseModel):
     
     # CEM parameters
     use_cem: bool = Field(default=False, description="Enable CEM optimization")
+    cem_enabled: bool = Field(default=False, description="Enable CEM optimization (alias)")
     cem_elite_frac: float = Field(default=0.2, description="CEM elite fraction")
     cem_iters: int = Field(default=2, description="CEM iterations")
     cem_noise_std: float = Field(default=0.1, description="CEM noise std")

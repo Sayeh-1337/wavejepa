@@ -68,9 +68,10 @@ BUTTON_EXCLUSIONS = [
 class ActionSpaceAdapter:
     """Adapter for multi-binary action spaces with mutual exclusions."""
     
-    def __init__(self, buttons: List[str]):
+    def __init__(self, buttons: List[str], multi_binary: bool = True):
         self.buttons = buttons
         self.n_buttons = len(buttons)
+        self.multi_binary = multi_binary
         self.button_to_index = {btn: i for i, btn in enumerate(buttons)}
         
         # Build exclusion masks
@@ -85,6 +86,10 @@ class ActionSpaceAdapter:
     
     def sample_valid_action(self) -> np.ndarray:
         """Sample a valid multi-binary action respecting exclusions."""
+        if not self.multi_binary:
+            # Discrete mode: return single action index
+            return np.random.randint(0, self.n_buttons + 1)  # +1 for no-op
+        
         action = np.zeros(self.n_buttons, dtype=np.int32)
         
         # Randomly activate buttons with exclusion constraints
@@ -108,6 +113,9 @@ class ActionSpaceAdapter:
     
     def enforce_exclusions(self, action: np.ndarray) -> np.ndarray:
         """Enforce mutual exclusions on an action vector."""
+        if not self.multi_binary:
+            return action  # No exclusions for discrete mode
+        
         action = action.copy()
         
         for exclusion_group in self.exclusion_groups:
@@ -118,6 +126,14 @@ class ActionSpaceAdapter:
                     action[i] = 0
         
         return action
+    
+    def sample(self) -> np.ndarray:
+        """Sample an action (alias for sample_valid_action)."""
+        return self.sample_valid_action()
+    
+    def process_action(self, action: np.ndarray) -> np.ndarray:
+        """Process and validate an action (alias for enforce_exclusions)."""
+        return self.enforce_exclusions(action)
 
 
 class VizDoomEnv(gym.Env):
@@ -127,10 +143,11 @@ class VizDoomEnv(gym.Env):
         self,
         scenario: str = "basic",
         wad_path: Optional[str] = None,
-        resolution: int = 128,
+        resolution: Union[int, Tuple[int, int]] = 128,
         frame_skip: int = 4,
         grayscale: bool = True,
         buttons: Optional[List[str]] = None,
+        multi_binary: bool = True,
         seed: Optional[int] = None,
     ) -> None:
         """Initialize ViZDoom environment.
@@ -152,9 +169,14 @@ class VizDoomEnv(gym.Env):
         super().__init__()
         
         self.scenario = scenario
-        self.resolution = resolution
+        # Handle resolution as tuple or int
+        if isinstance(resolution, tuple):
+            self.resolution = resolution  # Keep as tuple for compatibility
+        else:
+            self.resolution = (resolution, resolution)  # Convert to tuple
         self.frame_skip = frame_skip
         self.grayscale = grayscale
+        self.multi_binary = multi_binary
         self._seed = seed
         
         # Get scenario configuration
@@ -169,27 +191,31 @@ class VizDoomEnv(gym.Env):
             self.ic_preset = "basic"
         
         # Initialize action space adapter
-        self.action_adapter = ActionSpaceAdapter(self.buttons)
+        self.action_adapter = ActionSpaceAdapter(self.buttons, multi_binary=self.multi_binary)
+        
+        # Map buttons to ViZDoom button constants (needed for _setup_game)
+        self.button_map = self._create_button_map()
         
         # Initialize ViZDoom game
         self.game = vzd.DoomGame()
         self._setup_game()
         
         # Define action and observation spaces
-        # Multi-binary action space: one bit per button
-        self.action_space = spaces.MultiBinary(len(self.buttons))
+        if self.multi_binary:
+            # Multi-binary action space: one bit per button
+            self.action_space = spaces.MultiBinary(len(self.buttons))
+        else:
+            # Discrete action space: one action per button + no-op
+            self.action_space = spaces.Discrete(len(self.buttons) + 1)
         
         if grayscale:
-            obs_shape = (resolution, resolution)
+            obs_shape = (self.resolution[0], self.resolution[1])
         else:
-            obs_shape = (resolution, resolution, 3)
+            obs_shape = (self.resolution[0], self.resolution[1], 3)
             
         self.observation_space = spaces.Box(
             low=0, high=255, shape=obs_shape, dtype=np.uint8
         )
-        
-        # Map buttons to ViZDoom button constants
-        self.button_map = self._create_button_map()
         
         # State tracking for info
         self.previous_health = 100.0
@@ -249,15 +275,32 @@ class VizDoomEnv(gym.Env):
         else:
             # Try to find in ViZDoom scenarios
             scenarios_path = vzd.scenarios_path
-            config_path = os.path.join(scenarios_path, self.wad_path)
-            if not os.path.exists(config_path):
-                # Fall back to local path
-                config_path = self.wad_path
+            
+            # Handle different file extensions
+            possible_paths = [
+                os.path.join(scenarios_path, self.wad_path),
+                os.path.join(scenarios_path, f"{self.wad_path}.cfg"),
+                os.path.join(scenarios_path, f"{self.wad_path}.wad.cfg"),
+                self.wad_path,
+                f"{self.wad_path}.cfg"
+            ]
+            
+            config_path = None
+            for path in possible_paths:
+                if os.path.exists(path):
+                    config_path = path
+                    break
+            
+            if config_path is None:
+                # Fall back to basic scenario
+                config_path = os.path.join(scenarios_path, "basic.cfg")
+                if not os.path.exists(config_path):
+                    raise FileNotFoundError(f"Could not find ViZDoom scenario file: {self.wad_path}")
 
         self.game.load_config(config_path)
         
         # Set screen resolution and format
-        doom_resolution = self._get_vizdoom_resolution(self.resolution)
+        doom_resolution = self._get_vizdoom_resolution(self.resolution[0])
         self.game.set_screen_resolution(doom_resolution)
         
         if self.grayscale:
@@ -290,9 +333,9 @@ class VizDoomEnv(gym.Env):
         if screen_buffer is None:
             # Return black screen if no buffer
             if self.grayscale:
-                return np.zeros((self.resolution, self.resolution), dtype=np.uint8)
+                return np.zeros((self.resolution[0], self.resolution[1]), dtype=np.uint8)
             else:
-                return np.zeros((self.resolution, self.resolution, 3), dtype=np.uint8)
+                return np.zeros((self.resolution[0], self.resolution[1], 3), dtype=np.uint8)
         
         # ViZDoom returns (H, W) for grayscale, (H, W, C) for RGB
         if self.grayscale:
@@ -301,12 +344,12 @@ class VizDoomEnv(gym.Env):
             obs = screen_buffer
         
         # Resize to target resolution if needed
-        if obs.shape[0] != self.resolution or obs.shape[1] != self.resolution:
+        if obs.shape[0] != self.resolution[0] or obs.shape[1] != self.resolution[1]:
             import cv2
             if self.grayscale:
-                obs = cv2.resize(obs, (self.resolution, self.resolution))
+                obs = cv2.resize(obs, (self.resolution[0], self.resolution[1]))
             else:
-                obs = cv2.resize(obs, (self.resolution, self.resolution))
+                obs = cv2.resize(obs, (self.resolution[0], self.resolution[1]))
         
         return obs
 
@@ -380,12 +423,21 @@ class VizDoomEnv(gym.Env):
         
         # Convert action to multi-binary if needed (for backward compatibility)
         if isinstance(action, int):
+            # Validate discrete action
+            if action < 0 or action >= len(self.buttons):
+                raise ValueError(f"Invalid action {action}. Must be in range [0, {len(self.buttons)-1}]")
             # Convert discrete action to multi-binary
             multi_action = np.zeros(len(self.buttons), dtype=np.int32)
-            if action < len(self.buttons):
-                multi_action[action] = 1
+            multi_action[action] = 1
         else:
+            # Validate multi-binary action
+            if not isinstance(action, (np.ndarray, list)):
+                raise TypeError(f"Action must be int, list, or numpy array, got {type(action)}")
             multi_action = np.array(action, dtype=np.int32)
+            if multi_action.shape != (len(self.buttons),):
+                raise ValueError(f"Action shape {multi_action.shape} must be ({len(self.buttons)},)")
+            if not np.all((multi_action == 0) | (multi_action == 1)):
+                raise ValueError("Multi-binary action must contain only 0s and 1s")
         
         # Enforce mutual exclusions
         multi_action = self.action_adapter.enforce_exclusions(multi_action)
@@ -406,9 +458,9 @@ class VizDoomEnv(gym.Env):
         else:
             # Return black screen if episode finished
             if self.grayscale:
-                obs = np.zeros((self.resolution, self.resolution), dtype=np.uint8)
+                obs = np.zeros((self.resolution[0], self.resolution[1]), dtype=np.uint8)
             else:
-                obs = np.zeros((self.resolution, self.resolution, 3), dtype=np.uint8)
+                obs = np.zeros((self.resolution[0], self.resolution[1], 3), dtype=np.uint8)
         
         info = self._get_info()
         
@@ -425,7 +477,7 @@ class VizDoomEnv(gym.Env):
                         screen = np.stack([screen, screen, screen], axis=-1)
                     return screen
             # Return black screen if no state available
-            return np.zeros((self.resolution, self.resolution, 3), dtype=np.uint8)
+            return np.zeros((self.resolution[0], self.resolution[1], 3), dtype=np.uint8)
         else:
             raise NotImplementedError(f"Render mode '{mode}' not supported")
 

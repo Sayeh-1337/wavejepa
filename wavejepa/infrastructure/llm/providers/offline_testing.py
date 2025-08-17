@@ -20,6 +20,8 @@ class OfflineTestingProvider:
         Args:
             seed: Random seed for reproducible outputs
         """
+        self.seed = seed
+        random.seed(seed)  # Set global seed
         self.rng = random.Random(seed)
         
         # Predefined response templates
@@ -126,13 +128,15 @@ class OfflineTestingProvider:
         """Detect the type of prompt from system message."""
         system_lower = system.lower()
         
-        if "goal" in system_lower or "subgoal" in system_lower:
-            return "goals"
-        elif "plan" in system_lower or "action" in system_lower:
+        if ("planner" in system_lower or "action sequence" in system_lower or "plan sketch" in system_lower or 
+            "action plan" in system_lower or "create plan" in system_lower or "plan the next" in system_lower or
+            system_lower.startswith("plan")):
             return "plan"
-        elif "preference" in system_lower or "weight" in system_lower:
+        elif "goal" in system_lower or "subgoal" in system_lower:
+            return "goals"
+        elif "preference" in system_lower or "weight" in system_lower or "advisor" in system_lower:
             return "preferences"
-        elif "critique" in system_lower or "feedback" in system_lower:
+        elif "critique" in system_lower or "feedback" in system_lower or "coach" in system_lower:
             return "critique"
         else:
             # Default to goals if unclear

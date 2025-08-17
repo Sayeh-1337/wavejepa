@@ -1,7 +1,7 @@
 """Monitoring heads for auxiliary predictions."""
 
 import logging
-from typing import Dict
+from typing import Dict, Optional
 
 import torch
 import torch.nn as nn
@@ -17,22 +17,33 @@ class Monitors(nn.Module):
         latent_channels: int,
         hidden_dim: int = 64,
         enable_heatmap: bool = False,
-        heatmap_resolution: int = 32
+        heatmap_resolution: int = 32,
+        grid_channels: Optional[int] = None,
+        predict_health: bool = True,
+        predict_ammo: bool = True,
+        predict_enemy: bool = True
     ):
         super().__init__()
         self.latent_channels = latent_channels
         self.hidden_dim = hidden_dim
         self.enable_heatmap = enable_heatmap
         self.heatmap_resolution = heatmap_resolution
+        self.grid_channels = grid_channels or latent_channels
+        self.predict_health = predict_health
+        self.predict_ammo = predict_ammo
+        self.predict_enemy = predict_enemy
         
         # Health prediction head
-        self.health_head = self._build_mlp(latent_channels, 1)
+        if predict_health:
+            self.health_head = self._build_mlp(latent_channels, 1)
         
         # Ammo prediction head  
-        self.ammo_head = self._build_mlp(latent_channels, 1)
+        if predict_ammo:
+            self.ammo_head = self._build_mlp(latent_channels, 1)
         
         # Enemy presence detection head (binary classification)
-        self.enemy_head = self._build_mlp(latent_channels, 1)
+        if predict_enemy:
+            self.enemy_head = self._build_mlp(latent_channels, 1)
         
         # Optional enemy heatmap head
         if enable_heatmap:
@@ -76,11 +87,18 @@ class Monitors(nn.Module):
             raise ValueError(f"Expected 3D or 4D latent tensor, got {latent.dim()}D")
         
         # Apply monitoring heads
-        outputs = {
-            "health_hat": self.health_head(x).squeeze(-1),
-            "ammo_hat": self.ammo_head(x).squeeze(-1),
-            "enemy_logit": self.enemy_head(x).squeeze(-1),
-        }
+        outputs = {}
+        
+        if self.predict_health:
+            outputs["health_hat"] = self.health_head(x).squeeze(-1)
+            outputs["health_logit"] = self.health_head(x)  # Keep original shape for compatibility
+            
+        if self.predict_ammo:
+            outputs["ammo_hat"] = self.ammo_head(x).squeeze(-1)
+            outputs["ammo_logit"] = self.ammo_head(x)  # Keep original shape for compatibility
+            
+        if self.predict_enemy:
+            outputs["enemy_logit"] = self.enemy_head(x)  # Keep original shape for compatibility
         
         # Add heatmap if enabled
         if self.enable_heatmap:
@@ -99,16 +117,19 @@ class Monitors(nn.Module):
         
         return outputs
     
-    def compute_loss(self, predictions: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]) -> torch.Tensor:
-        """Compute monitoring loss from predictions and targets.
+    def compute_loss(self, latent: torch.Tensor, targets: Dict[str, torch.Tensor]) -> torch.Tensor:
+        """Compute monitoring loss from latent representation and targets.
         
         Args:
-            predictions: Dictionary with predicted values
+            latent: Latent representation tensor
             targets: Dictionary with target values
             
         Returns:
             Combined monitoring loss
         """
+        # Get predictions first
+        predictions = self(latent)
+        
         loss = 0.0
         
         # Health loss (MSE)
@@ -123,8 +144,10 @@ class Monitors(nn.Module):
         
         # Enemy detection loss (BCE with logits)
         if "enemy" in targets and "enemy_logit" in predictions:
+            # Ensure target has the same shape as prediction
+            target_enemy = targets["enemy"].unsqueeze(-1) if targets["enemy"].dim() == 1 else targets["enemy"]
             enemy_loss = nn.functional.binary_cross_entropy_with_logits(
-                predictions["enemy_logit"], targets["enemy"]
+                predictions["enemy_logit"], target_enemy
             )
             loss += enemy_loss
         
@@ -140,10 +163,10 @@ class Monitors(nn.Module):
 
 def create_monitors(
     latent_channels: int, 
+    device: str = "cpu",
     hidden_dim: int = 64,
     enable_heatmap: bool = False,
-    heatmap_resolution: int = 32,
-    device: str = "cpu"
+    heatmap_resolution: int = 32
 ) -> Monitors:
     """Factory function to create monitoring heads.
     

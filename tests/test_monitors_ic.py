@@ -49,12 +49,8 @@ class TestMonitors:
     def test_monitors_with_heatmaps(self):
         """Test monitors with heatmap outputs."""
         monitors = Monitors(
-            grid_channels=self.grid_channels,
-            predict_health=True,
-            predict_ammo=True,
-            predict_enemy=True,
-            enemy_heatmap=True,
-            device=self.device
+            latent_channels=self.grid_channels,
+            enable_heatmap=True
         )
         
         grid_repr = torch.randn(self.batch_size, self.grid_channels, self.grid_size, self.grid_size)
@@ -65,18 +61,17 @@ class TestMonitors:
         assert "enemy_logit" in outputs
         assert "enemy_heatmap" in outputs
         
-        # Check heatmap shape
-        assert outputs["enemy_heatmap"].shape == (self.batch_size, 1, self.grid_size, self.grid_size)
+        # Check heatmap shape (resized to heatmap_resolution)
+        assert outputs["enemy_heatmap"].shape == (self.batch_size, 32, 32)
     
     def test_monitors_selective_prediction(self):
         """Test monitors with selective prediction heads."""
         monitors = Monitors(
-            grid_channels=self.grid_channels,
+            latent_channels=self.grid_channels,
+            enable_heatmap=False,
             predict_health=True,
             predict_ammo=False,
-            predict_enemy=True,
-            enemy_heatmap=False,
-            device=self.device
+            predict_enemy=True
         )
         
         grid_repr = torch.randn(self.batch_size, self.grid_channels, self.grid_size, self.grid_size)
@@ -97,7 +92,7 @@ class TestMonitors:
         targets = {
             "health": torch.randint(0, 100, (self.batch_size,)).float(),
             "ammo": torch.randint(0, 50, (self.batch_size,)).float(),
-            "enemy_present": torch.randint(0, 2, (self.batch_size,)).float()
+            "enemy": torch.randint(0, 2, (self.batch_size,)).float()
         }
         
         loss = monitors.compute_loss(grid_repr, targets)
@@ -113,11 +108,11 @@ class TestDoomIntrinsicCost:
     def test_doom_ic_presets(self):
         """Test that all DOOM IC presets are valid."""
         for scenario_name, preset in DOOM_IC_PRESETS.items():
-            assert "damage_weight" in preset
-            assert "ammo_weight" in preset
-            assert "health_weight" in preset
-            assert "kill_weight" in preset
-            assert "time_weight" in preset
+            assert "w_damage" in preset
+            assert "w_ammo" in preset
+            assert "w_stall" in preset
+            assert "w_position" in preset
+            assert "w_navigation" in preset
             
             # Check weights are reasonable
             for weight_name, weight_value in preset.items():
@@ -127,14 +122,14 @@ class TestDoomIntrinsicCost:
     def test_doom_intrinsic_cost_creation(self):
         """Test DoomIntrinsicCost creation."""
         for scenario in DOOM_IC_PRESETS.keys():
-            ic = DoomIntrinsicCost(scenario)
+            ic = DoomIntrinsicCost(preset=scenario)
             
-            assert ic.scenario == scenario
-            assert hasattr(ic, 'damage_weight')
-            assert hasattr(ic, 'ammo_weight')
-            assert hasattr(ic, 'health_weight')
-            assert hasattr(ic, 'kill_weight')
-            assert hasattr(ic, 'time_weight')
+            assert ic.preset == scenario
+            assert hasattr(ic, 'w_damage')
+            assert hasattr(ic, 'w_ammo')
+            assert hasattr(ic, 'w_stall')
+            assert hasattr(ic, 'w_position')
+            assert hasattr(ic, 'w_navigation')
     
     def test_doom_intrinsic_cost_call(self):
         """Test DoomIntrinsicCost __call__ method."""
@@ -294,12 +289,8 @@ class TestMonitorsICIntegration:
     def test_heatmap_spatial_awareness(self):
         """Test spatial enemy heatmaps for tactical planning."""
         monitors = Monitors(
-            grid_channels=self.grid_channels,
-            predict_health=True,
-            predict_ammo=True,
-            predict_enemy=True,
-            enemy_heatmap=True,
-            device=self.device
+            latent_channels=self.grid_channels,
+            enable_heatmap=True
         )
         
         grid_repr = torch.randn(1, self.grid_channels, self.grid_size, self.grid_size)
@@ -308,8 +299,8 @@ class TestMonitorsICIntegration:
         assert "enemy_heatmap" in outputs
         heatmap = outputs["enemy_heatmap"]
         
-        # Heatmap should provide spatial information
-        assert heatmap.shape == (1, 1, self.grid_size, self.grid_size)
+        # Heatmap should provide spatial information (resized to heatmap_resolution)
+        assert heatmap.shape == (1, 32, 32)
         
         # Can be used for spatial reasoning in planning
         spatial_threat = torch.mean(heatmap).item()

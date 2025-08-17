@@ -13,10 +13,10 @@ class TestVizDoomEnv:
     def test_scenario_configs(self):
         """Test that all scenario configurations are valid."""
         for scenario_name, config in SCENARIO_CONFIGS.items():
-            assert "scenario_file" in config
-            assert "available_buttons" in config
-            assert isinstance(config["available_buttons"], list)
-            assert len(config["available_buttons"]) > 0
+            assert "wad" in config
+            assert "buttons" in config
+            assert isinstance(config["buttons"], list)
+            assert len(config["buttons"]) > 0
     
     def test_env_creation_basic(self):
         """Test basic environment creation."""
@@ -43,7 +43,7 @@ class TestVizDoomEnv:
         """Test environment creation for all scenarios."""
         for scenario in SCENARIO_CONFIGS.keys():
             config = SCENARIO_CONFIGS[scenario]
-            buttons = config["available_buttons"][:3]  # Use first 3 buttons
+            buttons = config["buttons"][:3]  # Use first 3 buttons
             
             env = VizDoomEnv(
                 scenario=scenario,

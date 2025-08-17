@@ -14,7 +14,7 @@ class TestOfflineTestingProvider:
     def test_initialization(self):
         """Test provider initialization."""
         provider = OfflineTestingProvider(seed=42)
-        assert provider.rng.getstate()[1][0] == 42  # Check seed was set
+        assert provider.seed == 42  # Check seed was set
         assert len(provider._goal_templates) > 0
         assert len(provider._plan_templates) > 0
         assert len(provider._pref_templates) > 0

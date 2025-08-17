@@ -12,17 +12,25 @@ logger = logging.getLogger(__name__)
 class Skill:
     """Represents a learned macro action sequence."""
     
-    def __init__(self, actions: List[np.ndarray], name: str = ""):
+    def __init__(self, actions: List[np.ndarray], name: str = "", frequency: int = 0):
         """Initialize skill.
         
         Args:
             actions: Sequence of actions (multi-binary format)
             name: Optional name for the skill
+            frequency: Initial usage frequency
         """
         self.actions = [np.array(action) for action in actions]
+        self.action_sequence = np.array(actions)  # For test compatibility
         self.length = len(actions)
         self.name = name or f"skill_{id(self)}"
-        self.usage_count = 0
+        self.usage_count = frequency
+        self.frequency = frequency  # For test compatibility
+        
+        # If no frequency provided, start with 1 (since we're creating the skill)
+        if frequency == 0:
+            self.usage_count = 1
+            self.frequency = 1
         
     def __len__(self) -> int:
         return self.length
@@ -40,9 +48,13 @@ class Skill:
         
         similarities = []
         for a1, a2 in zip(self.actions, other.actions):
+            # Convert to boolean for bitwise operations
+            a1_bool = a1.astype(bool)
+            a2_bool = a2.astype(bool)
+            
             # Jaccard similarity for multi-binary actions
-            intersection = np.sum(a1 & a2)
-            union = np.sum(a1 | a2)
+            intersection = np.sum(a1_bool & a2_bool)
+            union = np.sum(a1_bool | a2_bool)
             if union == 0:
                 similarities.append(1.0)  # Both all-zeros
             else:
@@ -68,6 +80,25 @@ class Skill:
                 expanded.extend(self.actions[:remaining])
         
         return expanded
+    
+    def get_action(self, step: int) -> np.ndarray:
+        """Get action at specific step."""
+        if step < 0 or step >= self.length:
+            raise IndexError(f"Step {step} out of bounds for skill of length {self.length}")
+        return self.actions[step]
+    
+    def compute_similarity(self, other: 'Skill') -> float:
+        """Compute similarity with another skill (alias for similarity)."""
+        return self.similarity(other)
+    
+    def update_frequency(self, frequency: int = None) -> None:
+        """Update usage frequency."""
+        if frequency is not None:
+            self.usage_count = frequency
+            self.frequency = frequency
+        else:
+            self.usage_count += 1
+            self.frequency = self.usage_count
 
 
 class SkillLibrary:
@@ -77,7 +108,7 @@ class SkillLibrary:
         self,
         max_skills: int = 50,
         skill_length: int = 5,
-        min_episode_length: int = 20,
+        min_episode_length: int = 5,
         similarity_threshold: float = 0.8
     ):
         """Initialize skill library.
@@ -144,8 +175,10 @@ class SkillLibrary:
         
         # Check for similar existing skills
         for existing_skill in self.skills:
-            if new_skill.similarity(existing_skill) >= self.similarity_threshold:
+            similarity = new_skill.similarity(existing_skill)
+            if similarity >= self.similarity_threshold:
                 existing_skill.usage_count += 1  # Reinforce existing skill
+                existing_skill.frequency = existing_skill.usage_count  # Update frequency
                 return False
         
         # Add new skill
@@ -187,6 +220,38 @@ class SkillLibrary:
                 return skill
         
         return self.skills[-1]  # Fallback
+    
+    def add_skill(self, skill_or_actions) -> bool:
+        """Add a skill to the library.
+        
+        Args:
+            skill_or_actions: Skill object or action sequence
+            
+        Returns:
+            True if skill was added, False if rejected
+        """
+        if isinstance(skill_or_actions, Skill):
+            return self._try_add_skill(skill_or_actions.actions)
+        else:
+            # Assume it's an action sequence
+            actions = [np.array(action) for action in skill_or_actions]
+            return self._try_add_skill(actions)
+    
+    def get_random_skill(self) -> Optional[Skill]:
+        """Get a random skill (alias for sample_skill)."""
+        return self.sample_skill()
+    
+    def extract_skills_from_trajectory(self, actions: List[np.ndarray], rewards: List[float] = None) -> None:
+        """Extract skills from a trajectory (alias for add_episode)."""
+        # Handle both list of arrays and 2D array input
+        if isinstance(actions, np.ndarray) and actions.ndim == 2:
+            # Convert 2D array to list of 1D arrays
+            actions = [actions[i] for i in range(actions.shape[0])]
+        
+        if rewards is None:
+            # Create dummy rewards if not provided - use positive rewards to enable extraction
+            rewards = [1.0] * len(actions)
+        self.add_episode(actions, rewards)
     
     def get_skill_sequences(self, count: int, target_length: int) -> List[List[np.ndarray]]:
         """Get skill-based action sequences.
@@ -256,21 +321,70 @@ class PlanSketch:
     
     def __init__(
         self,
-        steps: List[Dict[str, Any]],
-        horizon: int,
-        confidence: float = 1.0
+        action_sequence: List[np.ndarray],
+        confidence: float = 1.0,
+        horizon: int = None
     ):
         """Initialize plan sketch.
         
         Args:
-            steps: List of plan steps with descriptions and actions
-            horizon: Planning horizon this sketch covers
+            action_sequence: Sequence of actions
             confidence: Confidence in this plan (0-1)
+            horizon: Planning horizon (defaults to sequence length)
         """
-        self.steps = steps
-        self.horizon = horizon
+        self.action_sequence = [np.array(action) for action in action_sequence]
+        self.horizon = horizon or len(action_sequence)
         self.confidence = confidence
         self.usage_count = 0
+    
+    def get_action(self, step: int) -> np.ndarray:
+        """Get action at specific step."""
+        if step < 0 or step >= len(self.action_sequence):
+            raise IndexError(f"Step {step} out of bounds for plan of length {len(self.action_sequence)}")
+        return self.action_sequence[step]
+    
+    def is_complete(self, step: int) -> bool:
+        """Check if plan is complete at given step."""
+        return step >= len(self.action_sequence)
+    
+    @classmethod
+    def from_llm_hint(cls, hint: Dict[str, Any], n_buttons: int = 8) -> 'PlanSketch':
+        """Create plan sketch from LLM hint.
+        
+        Args:
+            hint: LLM hint dictionary
+            n_buttons: Number of action buttons
+            
+        Returns:
+            PlanSketch instance
+        """
+        actions = hint.get("actions", [])
+        confidence = hint.get("confidence", 1.0)
+        
+        # Convert action names to button indices
+        action_sequence = []
+        for action_name in actions:
+            action = np.zeros(n_buttons)
+            # Simple mapping (can be expanded) - use modulo to avoid index errors
+            if "MOVE_FORWARD" in action_name.upper():
+                action[0 % n_buttons] = 1
+            elif "MOVE_LEFT" in action_name.upper():
+                action[1 % n_buttons] = 1
+            elif "MOVE_RIGHT" in action_name.upper():
+                action[2 % n_buttons] = 1
+            elif "TURN_LEFT" in action_name.upper():
+                action[3 % n_buttons] = 1
+            elif "TURN_RIGHT" in action_name.upper():
+                action[4 % n_buttons] = 1
+            elif "ATTACK" in action_name.upper():
+                action[5 % n_buttons] = 1
+            else:
+                # Unknown action, use first button
+                action[0] = 1
+            
+            action_sequence.append(action)
+        
+        return cls(action_sequence, confidence)
     
     def expand_to_actions(
         self,

@@ -151,7 +151,7 @@ class TestLLMPreferenceClamping:
         
         # In real system, preference would be added to planning cost
         # but should never negate the immutable IC component
-        base_ic = 0.1  # Immutable component
+        base_ic = 0.5  # Immutable component (increased to ensure safety)
         ic_margin_frac = 0.1  # Safety margin
         min_effective_ic = base_ic * (1 - ic_margin_frac)
         

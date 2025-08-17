@@ -196,6 +196,7 @@ class TestLLMControllerIntegration:
 
     def test_hint_candidate_generation(self):
         """Test that plan hints generate appropriate candidates."""
+        import torch
         from wavejepa.infrastructure.planner.mpc import MPCPlanner
         from wavejepa.domain.types import PlanStep
         
@@ -238,7 +239,8 @@ class TestLLMControllerIntegration:
         assert planner.plan_hints == plan_sketch
         
         # Generate hint candidates
-        hint_candidates = planner._generate_hint_candidates(horizon=10, num_hint_candidates=5)
+        mock_latent = torch.randn(1, 16, 8, 8)  # Mock latent state
+        hint_candidates = planner._generate_hint_candidates(mock_latent, horizon=10, num_hint_candidates=5)
         
         # Should generate requested number of candidates
         assert len(hint_candidates) == 5
