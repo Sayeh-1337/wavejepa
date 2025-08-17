@@ -1,0 +1,13 @@
+build/
+wavejepa.egg-info/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.vscode/
+.env
+.env.local
+.env.development.local
+.env.test.local
+outputs/

@@ -1,0 +1,382 @@
+"""Configuration schemas using Pydantic."""
+
+from typing import Optional, List, Dict, Any, Literal
+from pydantic import BaseModel, Field, field_validator, ConfigDict
+import torch
+
+
+class GridConfig(BaseModel):
+    """Configuration for latent grid dimensions."""
+    
+    channels: int = Field(default=64, description="Number of latent channels")
+    height: int = Field(default=8, description="Grid height")
+    width: int = Field(default=8, description="Grid width")
+    
+    @field_validator("channels", "height", "width")
+    @classmethod
+    def validate_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("Grid dimensions must be positive")
+        return v
+
+
+class PerceptionConfig(BaseModel):
+    """Configuration for perception/encoding."""
+    
+    modality: Literal["vector", "vision", "audio", "signal"] = Field(
+        default="vector", description="Input modality type"
+    )
+    encoder_type: Literal["linear", "conv", "vit"] = Field(
+        default="linear", description="Encoder architecture"
+    )
+    
+    # Input dimensions
+    input_dim: Optional[int] = Field(
+        default=None, description="Input dimension for vector modality"
+    )
+    input_channels: Optional[int] = Field(
+        default=None, description="Input channels for vision/audio"
+    )
+    input_height: Optional[int] = Field(
+        default=None, description="Input height for vision"
+    )
+    input_width: Optional[int] = Field(
+        default=None, description="Input width for vision"
+    )
+    
+    # Encoder-specific configs
+    hidden_dims: List[int] = Field(
+        default_factory=lambda: [128, 256], description="Hidden layer dimensions"
+    )
+    activation: str = Field(default="relu", description="Activation function")
+    dropout: float = Field(default=0.1, description="Dropout rate")
+    
+    # Vision-specific (general)
+    patch_size: int = Field(default=16, description="Patch size for ViT or conv kernel")
+    
+    # ViT-specific parameters
+    vit_dim: int = Field(default=256, description="ViT embedding dimension")
+    vit_depth: int = Field(default=6, description="Number of ViT transformer layers")
+    vit_heads: int = Field(default=8, description="Number of ViT attention heads")
+    
+    # Legacy fields (kept for backwards compatibility)
+    num_heads: int = Field(default=8, description="Number of attention heads (legacy)")
+    num_layers: int = Field(default=6, description="Number of transformer layers (legacy)")
+
+
+class WorldModelConfig(BaseModel):
+    """Configuration for Neural CA world model."""
+    
+    # CA architecture
+    ca_steps: int = Field(default=3, description="Number of CA update steps")
+    perception_kernel_size: int = Field(
+        default=3, description="Perception kernel size"
+    )
+    update_hidden_dim: int = Field(
+        default=128, description="Hidden dimension for update MLP"
+    )
+    
+    # Action integration
+    action_dim: int = Field(default=2, description="Action space dimension")
+    action_embedding_dim: int = Field(
+        default=32, description="Action embedding dimension"
+    )
+    
+    # Training
+    ema_tau: float = Field(
+        default=0.99, description="EMA update rate for target encoder"
+    )
+    prediction_steps: List[int] = Field(
+        default_factory=lambda: [1, 2, 4], description="JEPA prediction horizons"
+    )
+
+
+class CriticConfig(BaseModel):
+    """Configuration for value/cost critic."""
+    
+    hidden_dims: List[int] = Field(
+        default_factory=lambda: [256, 128], description="Hidden layer dimensions"
+    )
+    activation: str = Field(default="relu", description="Activation function")
+    dropout: float = Field(default=0.1, description="Dropout rate")
+    
+    # Value function
+    gamma: float = Field(default=0.99, description="Discount factor")
+    td_steps: int = Field(default=1, description="TD(n) steps")
+    
+    # Loss weights
+    value_loss_weight: float = Field(default=1.0, description="Value loss weight")
+    ic_loss_weight: float = Field(
+        default=1.0, description="Intrinsic cost loss weight"
+    )
+
+
+class HDCConfig(BaseModel):
+    """Configuration for HDC episodic memory."""
+    
+    hv_dim: int = Field(default=10000, description="Hypervector dimension")
+    max_episodes: int = Field(
+        default=1000, description="Maximum episodes to store"
+    )
+    retrieval_top_k: int = Field(
+        default=5, description="Number of episodes to retrieve"
+    )
+    
+    # Memory management
+    cleanup_interval: int = Field(
+        default=100, description="Episodes between memory cleanup"
+    )
+    similarity_threshold: float = Field(
+        default=0.1, description="Minimum similarity for retrieval"
+    )
+
+
+class PlannerConfig(BaseModel):
+    """Configuration for MPC planner."""
+    
+    # Planning parameters
+    horizon: int = Field(default=10, description="Planning horizon")
+    num_candidates: int = Field(
+        default=100, description="Number of candidate sequences"
+    )
+    num_iterations: int = Field(default=1, description="Planning iterations")
+    
+    # Strategy configuration
+    strategy: Literal["random", "cem", "hybrid"] = Field(
+        default="random", description="Planning strategy"
+    )
+    
+    # Random shooting
+    random_ratio: float = Field(
+        default=0.7, description="Ratio of random candidates"
+    )
+    hdc_ratio: float = Field(
+        default=0.3, description="Ratio of HDC-seeded candidates"
+    )
+    
+    # CEM parameters
+    cem_elite_ratio: float = Field(
+        default=0.1, description="CEM elite ratio"
+    )
+    cem_noise_std: float = Field(default=0.1, description="CEM noise std")
+    cem_enabled: bool = Field(default=False, description="Enable CEM strategy")
+    
+    # Value computation
+    rollout_steps: int = Field(
+        default=5, description="Steps for model rollout"
+    )
+    terminal_value_weight: float = Field(
+        default=1.0, description="Weight for terminal value"
+    )
+
+
+class TrainingConfig(BaseModel):
+    """Training configuration."""
+    
+    # Training loop
+    max_episodes: int = Field(default=1000, description="Maximum training episodes")
+    max_steps_per_episode: int = Field(
+        default=500, description="Max steps per episode"
+    )
+    warmup_episodes: int = Field(
+        default=10, description="Episodes with random actions"
+    )
+    
+    # Learning rates
+    world_model_lr: float = Field(
+        default=3e-4, description="World model learning rate"
+    )
+    critic_lr: float = Field(default=3e-4, description="Critic learning rate")
+    vit_lr: float = Field(default=1e-4, description="ViT backbone learning rate")
+    
+    # Batch training
+    batch_size: int = Field(default=32, description="Training batch size")
+    train_interval: int = Field(
+        default=10, description="Steps between training updates"
+    )
+    train_steps: int = Field(
+        default=10, description="Training steps per update"
+    )
+    
+    # Experience replay
+    replay_buffer_size: int = Field(
+        default=10000, description="Replay buffer size"
+    )
+    min_replay_size: int = Field(
+        default=1000, description="Minimum replay size before training"
+    )
+    
+    # Checkpointing
+    checkpoint_interval: int = Field(
+        default=100, description="Episodes between checkpoints"
+    )
+    checkpoint_dir: str = Field(
+        default="checkpoints", description="Checkpoint directory"
+    )
+    
+    # Logging
+    log_interval: int = Field(default=10, description="Episodes between logs")
+    metrics_file: str = Field(
+        default="training_metrics.csv", description="Metrics output file"
+    )
+    
+    # Device and reproducibility
+    device: str = Field(default="cpu", description="Training device")
+    seed: int = Field(default=42, description="Random seed")
+    deterministic: bool = Field(
+        default=True, description="Enable deterministic mode"
+    )
+
+
+class IntrinsicCostConfig(BaseModel):
+    """Configuration for intrinsic cost functions."""
+    
+    cost_type: Literal["cartpole", "vision", "doom", "custom"] = Field(
+        default="cartpole", description="Type of intrinsic cost"
+    )
+    
+    # CartPole-specific
+    angle_weight: float = Field(default=1.0, description="Angle penalty weight")
+    position_weight: float = Field(
+        default=0.1, description="Position penalty weight"
+    )
+    angular_velocity_weight: float = Field(
+        default=0.01, description="Angular velocity penalty weight"
+    )
+    linear_velocity_weight: float = Field(
+        default=0.01, description="Linear velocity penalty weight"
+    )
+    angle_threshold: float = Field(
+        default=0.2, description="Angle threshold for penalty"
+    )
+    position_threshold: float = Field(
+        default=2.0, description="Position threshold for penalty"
+    )
+    
+    # Vision-specific
+    complexity_weight: float = Field(
+        default=0.1, description="Visual complexity weight"
+    )
+    change_weight: float = Field(
+        default=0.5, description="Visual change weight"
+    )
+    
+    # Doom-specific
+    w_damage: float = Field(default=5.0, description="Weight for damage penalty")
+    w_ammo: float = Field(default=0.1, description="Weight for ammo usage penalty")
+    w_stall: float = Field(default=0.01, description="Weight for visual stagnation penalty")
+    stall_thresh: float = Field(default=0.02, description="Threshold for stagnation detection")
+
+
+class EnvironmentConfig(BaseModel):
+    """Environment configuration."""
+    
+    name: str = Field(default="CartPole-v1", description="Environment name")
+    max_episode_steps: int = Field(
+        default=500, description="Maximum steps per episode"
+    )
+    
+    # Rendering
+    render_mode: Optional[str] = Field(
+        default=None, description="Render mode for environment"
+    )
+    render_interval: int = Field(
+        default=100, description="Episodes between rendering"
+    )
+    
+    # Environment-specific kwargs
+    env_kwargs: Dict[str, Any] = Field(
+        default_factory=dict, description="Additional environment arguments"
+    )
+
+
+class ConfiguratorConfig(BaseModel):
+    """Configuration for adaptive configurator."""
+    
+    # Horizon adaptation
+    adapt_horizon: bool = Field(
+        default=True, description="Enable horizon adaptation"
+    )
+    min_horizon: int = Field(default=5, description="Minimum planning horizon")
+    max_horizon: int = Field(default=20, description="Maximum planning horizon")
+    horizon_adaptation_rate: float = Field(
+        default=0.1, description="Horizon adaptation rate"
+    )
+    
+    # Candidate adaptation
+    adapt_candidates: bool = Field(
+        default=True, description="Enable candidate count adaptation"
+    )
+    min_candidates: int = Field(
+        default=50, description="Minimum number of candidates"
+    )
+    max_candidates: int = Field(
+        default=200, description="Maximum number of candidates"
+    )
+    candidate_adaptation_rate: float = Field(
+        default=0.1, description="Candidate adaptation rate"
+    )
+    
+    # Performance tracking
+    performance_window: int = Field(
+        default=10, description="Window size for performance tracking"
+    )
+    performance_threshold: float = Field(
+        default=0.1, description="Performance threshold for adaptation"
+    )
+
+
+class WaveJEPAConfig(BaseModel):
+    """Main configuration for WaveJEPA system."""
+    
+    # Core components
+    grid: GridConfig = Field(default_factory=GridConfig)
+    perception: PerceptionConfig = Field(default_factory=PerceptionConfig)
+    world_model: WorldModelConfig = Field(default_factory=WorldModelConfig)
+    critic: CriticConfig = Field(default_factory=CriticConfig)
+    hdc: HDCConfig = Field(default_factory=HDCConfig)
+    planner: PlannerConfig = Field(default_factory=PlannerConfig)
+    intrinsic_cost: IntrinsicCostConfig = Field(
+        default_factory=IntrinsicCostConfig
+    )
+    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
+    training: TrainingConfig = Field(default_factory=TrainingConfig)
+    configurator: ConfiguratorConfig = Field(default_factory=ConfiguratorConfig)
+    
+    # Global settings
+    experiment_name: str = Field(
+        default="wavejepa_experiment", description="Experiment name"
+    )
+    output_dir: str = Field(default="outputs", description="Output directory")
+    
+    @field_validator("training")
+    @classmethod
+    def validate_training_device(cls, v: TrainingConfig) -> TrainingConfig:
+        """Validate training device."""
+        if v.device not in ["cpu", "cuda", "auto"]:
+            if not v.device.startswith("cuda:"):
+                raise ValueError(
+                    f"Invalid device '{v.device}'. "
+                    "Use 'cpu', 'cuda', 'auto', or 'cuda:N'"
+                )
+        
+        # Auto-detect device
+        if v.device == "auto":
+            v.device = "cuda" if torch.cuda.is_available() else "cpu"
+            
+        return v
+    
+    @field_validator("grid")
+    @classmethod
+    def validate_grid_compatibility(cls, v: GridConfig) -> GridConfig:
+        """Validate grid configuration compatibility."""
+        # Ensure grid is compatible with CA operations
+        if v.height < 3 or v.width < 3:
+            raise ValueError("Grid dimensions must be at least 3x3 for CA operations")
+        return v
+    
+    model_config = ConfigDict(
+        validate_assignment=True,
+        extra="forbid",
+        use_enum_values=True,
+    )

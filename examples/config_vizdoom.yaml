@@ -1,0 +1,115 @@
+experiment_name: "vizdoom_basic"
+output_dir: "outputs/vizdoom"
+
+# Grid configuration for vision latent representation
+grid:
+  channels: 64
+  height: 12
+  width: 12
+
+# Perception configuration for vision modality
+perception:
+  modality: "vision"
+  encoder_type: "conv"
+  input_channels: 4  # Number of stacked frames
+  input_height: 96   # Input image size
+  input_width: 96
+  hidden_dims: [128, 256]
+  activation: "relu"
+  dropout: 0.1
+
+# World model configuration
+world_model:
+  ca_steps: 3
+  perception_kernel_size: 3
+  update_hidden_dim: 128
+  action_dim: 3  # VizDoom actions: LEFT, RIGHT, ATTACK
+  action_embedding_dim: 32
+  ema_tau: 0.995
+  prediction_steps: [1, 2, 4]
+
+# Critic configuration
+critic:
+  hidden_dims: [256, 128]
+  activation: "relu"
+  dropout: 0.1
+  gamma: 0.98
+  td_steps: 1
+  value_loss_weight: 1.0
+  ic_loss_weight: 1.0
+
+# HDC memory configuration
+hdc:
+  hv_dim: 10000
+  max_episodes: 1000
+  retrieval_top_k: 8
+  cleanup_interval: 100
+  similarity_threshold: 0.1
+
+# Planner configuration
+planner:
+  horizon: 8
+  num_candidates: 128
+  num_iterations: 1
+  strategy: "random"
+  random_ratio: 0.7
+  hdc_ratio: 0.3
+  cem_elite_ratio: 0.1
+  cem_noise_std: 0.1
+  cem_enabled: false
+  rollout_steps: 5
+  terminal_value_weight: 1.0
+
+# Intrinsic cost configuration for VizDoom
+intrinsic_cost:
+  cost_type: "doom"
+  # Doom-specific parameters
+  w_damage: 5.0      # Weight for damage penalty
+  w_ammo: 0.1        # Weight for ammo usage penalty
+  w_stall: 0.01      # Weight for visual stagnation penalty
+  stall_thresh: 0.02 # Threshold for stagnation detection
+
+# Environment configuration
+environment:
+  name: "VizDoom"
+  max_episode_steps: 2100  # VizDoom episode timeout
+  render_mode: null
+  render_interval: 100
+  env_kwargs:
+    scenario: "basic.wad"
+    resolution: [128, 128]
+    frame_skip: 4
+    grayscale: true
+
+# Training configuration
+training:
+  max_episodes: 9999999  # Use steps-based training instead
+  max_steps_per_episode: 2100
+  warmup_episodes: 0  # Use steps-based warmup instead
+  world_model_lr: 0.0003
+  critic_lr: 0.0003
+  batch_size: 64
+  train_interval: 10
+  train_steps: 5
+  replay_buffer_size: 50000
+  min_replay_size: 1000
+  checkpoint_interval: 25000
+  checkpoint_dir: "checkpoints"
+  log_interval: 5000
+  metrics_file: "vizdoom_training_metrics.csv"
+  device: "auto"  # Auto-detect CUDA/CPU
+  seed: 42
+  deterministic: true
+
+# Configurator configuration for adaptive planning
+configurator:
+  adapt_horizon: true
+  min_horizon: 4
+  max_horizon: 16
+  horizon_adaptation_rate: 0.1
+  adapt_candidates: true
+  min_candidates: 64
+  max_candidates: 256
+  candidate_adaptation_rate: 0.1
+  performance_window: 10
+  performance_threshold: 0.1

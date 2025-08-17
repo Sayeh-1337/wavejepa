@@ -1,0 +1,110 @@
+experiment_name: "cartpole_basic"
+output_dir: "outputs/cartpole"
+
+# Grid configuration
+grid:
+  channels: 32
+  height: 8
+  width: 8
+
+# Perception configuration
+perception:
+  modality: "vector"
+  encoder_type: "mlp"
+  input_dim: 4  # CartPole state dimension
+  hidden_dims: [128, 256]
+  activation: "relu"
+  dropout: 0.1
+
+# World model configuration
+world_model:
+  ca_steps: 3
+  perception_kernel_size: 3
+  update_hidden_dim: 128
+  action_dim: 2  # CartPole actions: left, right
+  action_embedding_dim: 32
+  ema_tau: 0.99
+  prediction_steps: [1, 2, 4]
+
+# Critic configuration
+critic:
+  hidden_dims: [256, 128]
+  activation: "relu"
+  dropout: 0.1
+  gamma: 0.99
+  td_steps: 1
+  value_loss_weight: 1.0
+  ic_loss_weight: 1.0
+
+# HDC memory configuration
+hdc:
+  hv_dim: 10000
+  max_episodes: 1000
+  retrieval_top_k: 5
+  cleanup_interval: 100
+  similarity_threshold: 0.1
+
+# Planner configuration
+planner:
+  horizon: 10
+  num_candidates: 100
+  num_iterations: 1
+  strategy: "random"
+  random_ratio: 0.7
+  hdc_ratio: 0.3
+  cem_elite_ratio: 0.1
+  cem_noise_std: 0.1
+  cem_enabled: false
+  rollout_steps: 3
+  terminal_value_weight: 0.99
+
+# Intrinsic cost configuration
+intrinsic_cost:
+  cost_type: "cartpole"
+  angle_weight: 1.0
+  position_weight: 0.1
+  angular_velocity_weight: 0.01
+  linear_velocity_weight: 0.01
+  angle_threshold: 0.2
+  position_threshold: 2.0
+
+# Environment configuration
+environment:
+  name: "CartPole-v1"
+  max_episode_steps: 500
+  render_mode: null
+  render_interval: 100
+  env_kwargs: {}
+
+# Training configuration
+training:
+  max_episodes: 1000
+  max_steps_per_episode: 500
+  warmup_episodes: 10
+  world_model_lr: 0.001
+  critic_lr: 0.001
+  batch_size: 32
+  train_interval: 10
+  train_steps: 10
+  replay_buffer_size: 10000
+  min_replay_size: 1000
+  checkpoint_interval: 100
+  checkpoint_dir: "checkpoints"
+  log_interval: 10
+  metrics_file: "training_metrics.csv"
+  device: "cpu"
+  seed: 42
+  deterministic: true
+
+# Configurator configuration
+configurator:
+  adapt_horizon: true
+  min_horizon: 5
+  max_horizon: 20
+  horizon_adaptation_rate: 0.1
+  adapt_candidates: true
+  min_candidates: 50
+  max_candidates: 200
+  candidate_adaptation_rate: 0.1
+  performance_window: 10
+  performance_threshold: 0.1
