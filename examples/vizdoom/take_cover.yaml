@@ -1,0 +1,88 @@
+# Take Cover scenario with evasive combat
+experiment_name: "vizdoom_take_cover"
+output_dir: "outputs/vizdoom/take_cover"
+
+# Environment configuration
+vizdoom:
+  scenario: "take_cover"
+  frame_skip: 4
+  resolution: 128
+  stack_frames: 4
+  buttons:
+    - "MOVE_LEFT"
+    - "MOVE_RIGHT"
+    - "ATTACK"
+
+# Grid configuration
+grid:
+  channels: 64
+  height: 8
+  width: 8
+
+# Perception configuration  
+perception:
+  modality: "vision"
+  encoder_type: "conv"
+  input_channels: 4
+  input_height: 128
+  input_width: 128
+
+# World model configuration
+world_model:
+  ca_steps: 3
+  multi_binary_actions: true
+  n_buttons: 8
+  ema_tau: 0.995
+
+# Planner configuration for evasive tactics
+planner:
+  horizon: 10
+  num_candidates: 80
+  use_cem: true
+  cem_iterations: 3
+  cem_elite_frac: 0.25
+  use_skills: true
+  skill_len: 4
+  max_skills: 25
+  p_use_skill: 0.6
+  lambda_uncert: 0.06
+
+# Intrinsic cost configuration
+intrinsic_cost:
+  cost_type: "doom"
+  preset: "take_cover"
+
+# Training configuration
+training:
+  max_steps_per_episode: 20000
+  batch_size: 32
+  world_model_lr: 3e-4
+  critic_lr: 3e-4
+  train_interval: 12
+  train_steps: 5
+  device: "auto"
+  seed: 42
+
+# Monitoring with health focus
+monitors:
+  enabled: true
+  predict_health: true
+  predict_ammo: true
+  predict_enemy: true
+  enemy_heatmap: false
+
+# Skills enabled for evasive maneuvers
+skills:
+  enabled: true
+  skill_length: 4
+  max_skills: 25
+  p_use_skill: 0.6
+
+# LLM enabled with evasive tactics
+llm:
+  enabled: true
+  provider: "offline"
+  prompt_type: "vizdoom_evasion"
+  system_prompt: "You are a survival AI helping an agent take cover and avoid enemy fire. Focus on positioning and timing."
+  context_length: 100
+  hint_interval: 100

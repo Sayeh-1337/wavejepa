@@ -1,4 +1,4 @@
-"""VizDoom training CLI for WaveJEPA."""
+"""Enhanced VizDoom training CLI for WaveJEPA with full feature support."""
 
 import logging
 import sys
@@ -17,8 +17,10 @@ import numpy as np
 from wavejepa.config.schemas import (
     WaveJEPAConfig, GridConfig, PerceptionConfig, WorldModelConfig, 
     CriticConfig, HDCConfig, PlannerConfig, TrainingConfig,
-    IntrinsicCostConfig, EnvironmentConfig, ConfiguratorConfig
+    IntrinsicCostConfig, EnvironmentConfig, ConfiguratorConfig,
+    VizDoomConfig, SkillsConfig, MonitorsConfig, LLMConfig
 )
+from wavejepa.config.loader import ConfigLoader
 from wavejepa.application.agent import Agent
 from wavejepa.application.configurator import create_configurator
 from wavejepa.application.replay_pixel import PixelReplayBuffer
@@ -29,8 +31,16 @@ from wavejepa.infrastructure.worldmodel.neural_ca import NeuralCA
 from wavejepa.infrastructure.critic.critic import ValueCritic
 from wavejepa.infrastructure.planner.mpc import MPCPlanner
 from wavejepa.domain.hdc import HDCMemory
-from wavejepa.domain.intrinsic_cost_doom import create_doom_ic, doom_ic
+from wavejepa.domain.intrinsic_cost import IntrinsicCostFactory, DoomIntrinsicCost, doom_ic
 from wavejepa.infrastructure.perception.monitors import create_monitors
+from wavejepa.domain.skills import SkillLibrary
+
+# Try to import LLM components
+try:
+    from wavejepa.infrastructure.llm.factory import LLMFactory
+    LLM_AVAILABLE = True
+except ImportError:
+    LLM_AVAILABLE = False
 
 # Try to import ViT encoder if available
 try:
@@ -40,7 +50,7 @@ except ImportError:
     VIT_AVAILABLE = False
 
 
-app = typer.Typer(name="wavejepa-train-vizdoom", help="Train WaveJEPA on VizDoom")
+app = typer.Typer(name="wavejepa-train-vizdoom", help="Train WaveJEPA on VizDoom with full features")
 console = Console()
 
 
@@ -56,6 +66,7 @@ def setup_logging(level: str = "INFO") -> None:
 
 @app.command()
 def main(
+    config_file: Optional[str] = typer.Option(None, "--config", help="Path to YAML config file"),
     steps: int = typer.Option(100_000, "--steps", help="Total training steps"),
     img_size: int = typer.Option(96, "--img-size", help="Input image size"),
     stack: int = typer.Option(4, "--stack", help="Number of frames to stack"),
@@ -76,7 +87,7 @@ def main(
     train_steps: int = typer.Option(5, "--train-steps", help="Training steps per interval"),
     log_interval: int = typer.Option(5000, "--log-interval", help="Steps between logging"),
     checkpoint_interval: int = typer.Option(25000, "--checkpoint-interval", help="Steps between checkpoints"),
-    scenario: str = typer.Option("basic.wad", "--scenario", help="VizDoom scenario"),
+    scenario: str = typer.Option("basic", "--scenario", help="VizDoom scenario"),
     frame_skip: int = typer.Option(4, "--frame-skip", help="Frame skip for VizDoom"),
     seed: int = typer.Option(42, "--seed", help="Random seed"),
     device: str = typer.Option("auto", "--device", help="Device (cpu|cuda|auto)"),
@@ -95,171 +106,234 @@ def main(
     logger = logging.getLogger(__name__)
     
     try:
-        # Validate encoder
-        if encoder not in ["conv", "vit"]:
-            raise ValueError(f"Invalid encoder: {encoder}. Must be 'conv' or 'vit'")
-        if encoder == "vit" and not VIT_AVAILABLE:
-            raise ValueError("ViT encoder not available. Use 'conv' instead.")
-        
-        # Auto-detect device
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        
-        console.print(f"[blue]Training VizDoom with {encoder} encoder on {device}")
-        console.print(f"[blue]Steps: {steps}, Image size: {img_size}, Stack: {stack}")
-        console.print(f"[blue]Multi-binary: {multi_binary}, Buttons: {n_buttons}, Monitors: {enable_monitors}")
-        
+        # Load configuration from file if provided
+        if config_file:
+            console.print(f"[blue]Loading configuration from: {config_file}")
+            config_loader = ConfigLoader()
+            config = config_loader.load_config(config_file)
+            
+            # Override device if auto-detect needed
+            if config.training.device == "auto":
+                config.training.device = "cuda" if torch.cuda.is_available() else "cpu"
+            
+            console.print(f"[blue]Loaded config: {config.experiment_name}")
+            console.print(f"[blue]VizDoom scenario: {config.vizdoom.scenario}")
+            console.print(f"[blue]Multi-binary: {config.world_model.multi_binary_actions}")
+            console.print(f"[blue]Device: {config.training.device}")
+        else:
+            # Use command line arguments to build config
+            # Validate encoder
+            if encoder not in ["conv", "vit"]:
+                raise ValueError(f"Invalid encoder: {encoder}. Must be 'conv' or 'vit'")
+            if encoder == "vit" and not VIT_AVAILABLE:
+                raise ValueError("ViT encoder not available. Use 'conv' instead.")
+            
+            # Auto-detect device
+            if device == "auto":
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+            
+            console.print(f"[blue]Using command line configuration")
+            console.print(f"[blue]Training VizDoom with {encoder} encoder on {device}")
+            console.print(f"[blue]Steps: {steps}, Image size: {img_size}, Stack: {stack}")
+            console.print(f"[blue]Multi-binary: {multi_binary}, Buttons: {n_buttons}, Monitors: {enable_monitors}")
+            
+            # Calculate grid dimensions based on encoder and image size
+            if encoder == "conv":
+                # Conv encoder typically reduces by factor of 8-16
+                grid_h = max(6, img_size // 12)
+                grid_w = max(6, img_size // 12)
+                grid_channels = 64
+            else:  # vit
+                # ViT with configurable patch size
+                grid_h = img_size // patch
+                grid_w = img_size // patch
+                grid_channels = 64
+            
+            console.print(f"[blue]Grid configuration: {grid_channels}x{grid_h}x{grid_w}")
+            
+            # Create configuration
+            config = WaveJEPAConfig(
+                experiment_name=f"vizdoom_{encoder}_{img_size}x{img_size}",
+                output_dir=output_dir,
+                
+                vizdoom=VizDoomConfig(
+                    scenario=scenario,
+                    frame_skip=frame_skip,
+                    resolution=img_size,
+                    stack_frames=stack,
+                    buttons=["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", 
+                            "TURN_LEFT", "TURN_RIGHT", "ATTACK"] if multi_binary else []
+                ),
+                
+                grid=GridConfig(
+                    channels=grid_channels,
+                    height=grid_h,
+                    width=grid_w
+                ),
+                
+                perception=PerceptionConfig(
+                    modality="vision",
+                    encoder_type=encoder,
+                    input_channels=stack,
+                    input_height=img_size,
+                    input_width=img_size,
+                    patch_size=patch if encoder == "vit" else 3,
+                    vit_dim=vit_dim,
+                    vit_depth=vit_depth,
+                    vit_heads=vit_heads,
+                    num_heads=vit_heads if encoder == "vit" else 1,  # Legacy
+                    num_layers=vit_depth if encoder == "vit" else 1,  # Legacy
+                ),
+                
+                world_model=WorldModelConfig(
+                    ca_steps=ca_steps,
+                    action_dim=n_buttons if multi_binary else 3,  # VizDoom: multi-binary or discrete
+                    ema_tau=tau,
+                    multi_binary_actions=multi_binary,
+                    n_buttons=n_buttons if multi_binary else None,
+                ),
+                
+                critic=CriticConfig(
+                    gamma=0.98,
+                ),
+                
+                hdc=HDCConfig(
+                    retrieval_top_k=hd_topk,
+                ),
+                
+                planner=PlannerConfig(
+                    horizon=horizon,
+                    num_candidates=128,
+                ),
+                
+                training=TrainingConfig(
+                    max_steps_per_episode=30000,
+                    world_model_lr=lr,
+                    critic_lr=lr,
+                    batch_size=batch_size,
+                    train_interval=train_interval,
+                    train_steps=train_steps,
+                    device=device,
+                    seed=seed,
+                ),
+                
+                intrinsic_cost=IntrinsicCostConfig(
+                    cost_type="doom",
+                    preset=scenario,
+                ),
+                
+                environment=EnvironmentConfig(
+                    name="VizDoom",
+                ),
+                
+                configurator=ConfiguratorConfig(),
+                
+                monitors=MonitorsConfig(
+                    enabled=enable_monitors,
+                    predict_health=True,
+                    predict_ammo=True,
+                    predict_enemy=True,
+                    enemy_heatmap=False,
+                ) if enable_monitors else None,
+                
+                skills=SkillsConfig(
+                    enabled=False,
+                    skill_length=4,
+                    max_skills=20,
+                    p_use_skill=0.3,
+                ) if multi_binary else None,
+                
+                llm=LLMConfig(
+                    enabled=False,
+                ) if LLM_AVAILABLE else None,
+            )
         # Set seeds
-        torch.manual_seed(seed)
-        np.random.seed(seed)
+        torch.manual_seed(config.training.seed)
+        np.random.seed(config.training.seed)
         
         # Create output directory
-        output_path = Path(output_dir)
+        output_path = Path(config.output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
         
         # Create VizDoom environment
         console.print("[blue]Creating VizDoom environment...")
         env = create_vizdoom_env(
-            scenario=scenario,
-            resolution=(128, 128),  # Will be resized by adapter
-            frame_skip=frame_skip,
+            scenario=config.vizdoom.scenario,
+            resolution=(config.vizdoom.resolution, config.vizdoom.resolution),
+            frame_skip=config.vizdoom.frame_skip,
+            buttons=config.vizdoom.buttons,
             grayscale=True,
-            seed=seed
+            seed=config.training.seed
         )
         
         # Create vision adapter
         console.print("[blue]Creating vision adapter...")
         adapter = VisionAdapter(
-            img_size=img_size,
-            stack=stack,
+            img_size=config.perception.input_height,
+            stack=config.perception.input_channels,
             keep_grayscale=True,
-            device=device
-        )
-        
-        # Calculate grid dimensions based on encoder and image size
-        if encoder == "conv":
-            # Conv encoder typically reduces by factor of 8-16
-            grid_h = max(6, img_size // 12)
-            grid_w = max(6, img_size // 12)
-            grid_channels = 64
-        else:  # vit
-            # ViT with configurable patch size
-            grid_h = img_size // patch
-            grid_w = img_size // patch
-            grid_channels = 64
-        
-        console.print(f"[blue]Grid configuration: {grid_channels}x{grid_h}x{grid_w}")
-        
-        # Create configuration
-        config = WaveJEPAConfig(
-            experiment_name=f"vizdoom_{encoder}_{img_size}x{img_size}",
-            output_dir=str(output_path),
-            
-            grid=GridConfig(
-                channels=grid_channels,
-                height=grid_h,
-                width=grid_w
-            ),
-            
-            perception=PerceptionConfig(
-                modality="vision",
-                encoder_type=encoder,
-                input_channels=stack,
-                input_height=img_size,
-                input_width=img_size,
-                patch_size=patch if encoder == "vit" else 3,
-                vit_dim=vit_dim,
-                vit_depth=vit_depth,
-                vit_heads=vit_heads,
-                num_heads=vit_heads if encoder == "vit" else 1,  # Legacy
-                num_layers=vit_depth if encoder == "vit" else 1,  # Legacy
-            ),
-            
-                    world_model=WorldModelConfig(
-            ca_steps=ca_steps,
-            action_dim=n_buttons if multi_binary else 3,  # VizDoom: multi-binary or discrete
-            ema_tau=tau,
-        ),
-            
-            critic=CriticConfig(
-                gamma=0.98,
-            ),
-            
-            hdc=HDCConfig(
-                retrieval_top_k=hd_topk,
-            ),
-            
-            planner=PlannerConfig(
-                horizon=horizon,
-                num_candidates=128,
-            ),
-            
-            training=TrainingConfig(
-                max_episodes=9999999,  # Use steps instead
-                world_model_lr=lr,
-                critic_lr=lr,
-                batch_size=batch_size,
-                train_interval=train_interval,
-                train_steps=train_steps,
-                device=device,
-                seed=seed,
-            ),
-            
-            intrinsic_cost=IntrinsicCostConfig(
-                cost_type="doom",
-            ),
-            
-            environment=EnvironmentConfig(
-                name="VizDoom",
-            ),
-            
-            configurator=ConfiguratorConfig(),
+            device=config.training.device
         )
         
         # Create encoder
-        console.print(f"[blue]Creating {encoder} encoder...")
-        encoder_model = create_encoder(config, device)
+        console.print(f"[blue]Creating {config.perception.encoder_type} encoder...")
+        encoder_model = create_encoder(config, config.training.device)
         
         # Log encoder-specific information
-        if encoder == "vit":
-            console.print(f"[blue]ViT configuration: patch={patch}, dim={vit_dim}, depth={vit_depth}, heads={vit_heads}")
-            console.print(f"[blue]Token count: {grid_h * grid_w} ({grid_h}x{grid_w})")
-        console.print(f"[blue]Output grid: {grid_channels}x{grid_h}x{grid_w}")
+        if config.perception.encoder_type == "vit":
+            console.print(f"[blue]ViT configuration: patch={config.perception.patch_size}, dim={config.perception.vit_dim}, depth={config.perception.vit_depth}, heads={config.perception.vit_heads}")
+            console.print(f"[blue]Token count: {config.grid.height * config.grid.width} ({config.grid.height}x{config.grid.width})")
+        console.print(f"[blue]Output grid: {config.grid.channels}x{config.grid.height}x{config.grid.width}")
         
         # Create world model
         console.print("[blue]Creating Neural CA world model...")
         world_model = NeuralCA(
             config.world_model,
             config.grid,
-            device,
-            multi_binary=multi_binary,
-            n_buttons=n_buttons
+            config.training.device,
+            multi_binary=config.world_model.multi_binary_actions,
+            n_buttons=config.world_model.n_buttons
         )
         
         # Create intrinsic cost function
         console.print("[blue]Creating DOOM intrinsic cost...")
-        intrinsic_cost = create_doom_ic("basic")
+        intrinsic_cost = DoomIntrinsicCost(config.intrinsic_cost.preset)
         
         # Create critic
         console.print("[blue]Creating critic...")
         critic = ValueCritic(
             config.critic,
             config.grid,
-            device
+            config.training.device
         )
         
         # Create HDC memory
         console.print("[blue]Creating HDC memory...")
-        latent_dim = grid_channels * grid_h * grid_w
+        latent_dim = config.grid.channels * config.grid.height * config.grid.width
         memory = HDCMemory(
             latent_dim=latent_dim,
             hv_dim=config.hdc.hv_dim,
-            num_actions=n_buttons if multi_binary else 3,
-            device=device,
-            seed=seed,
-            multi_binary=multi_binary,
-            n_buttons=n_buttons
+            num_actions=config.world_model.n_buttons if config.world_model.multi_binary_actions else 3,
+            device=config.training.device,
+            seed=config.training.seed,
+            multi_binary=config.world_model.multi_binary_actions,
+            n_buttons=config.world_model.n_buttons
         )
+        
+        # Create skills library if enabled
+        skills_library = None
+        if config.skills and config.skills.enabled:
+            console.print("[blue]Creating skills library...")
+            skills_library = SkillLibrary(
+                max_skills=config.skills.max_skills,
+                skill_length=config.skills.skill_length
+            )
+        
+        # Create LLM controller if enabled
+        llm_controller = None
+        if config.llm and config.llm.enabled and LLM_AVAILABLE:
+            console.print("[blue]Creating LLM controller...")
+            llm_controller = LLMFactory.create_controller(config.llm)
         
         # Create planner
         console.print("[blue]Creating MPC planner...")
@@ -268,11 +342,13 @@ def main(
             critic=critic,
             memory=memory,
             config=config.planner,
-            action_space_size=n_buttons if multi_binary else 3,
-            device=device,
-            seed=seed,
-            multi_binary=multi_binary,
-            n_buttons=n_buttons
+            action_space_size=config.world_model.n_buttons if config.world_model.multi_binary_actions else 3,
+            device=config.training.device,
+            seed=config.training.seed,
+            multi_binary=config.world_model.multi_binary_actions,
+            n_buttons=config.world_model.n_buttons,
+            skills_library=skills_library,
+            llm_controller=llm_controller
         )
         
         # Create configurator
@@ -280,15 +356,15 @@ def main(
         configurator = create_configurator(
             config.configurator,
             "adaptive",
-            initial_horizon=horizon,
+            initial_horizon=config.planner.horizon,
             initial_candidates=config.planner.num_candidates
         )
         
         # Create monitoring heads
         monitors = None
-        if enable_monitors:
+        if config.monitors and config.monitors.enabled:
             console.print("[blue]Creating monitoring heads...")
-            monitors = create_monitors(grid_channels, device)
+            monitors = create_monitors(config.grid.channels, config.training.device)
 
         # Create agent
         console.print("[blue]Creating agent...")
@@ -305,20 +381,21 @@ def main(
         
         # Store additional components for training
         agent.monitors = monitors
-        agent.multi_binary = multi_binary
-        agent.monitor_weight = monitor_weight
+        agent.multi_binary = config.world_model.multi_binary_actions
+        agent.monitor_weight = 0.1 if config.monitors else 0.0
         
         # Create pixel replay buffer
         console.print("[blue]Creating pixel replay buffer...")
+        buffer_size_to_use = 50000 if config_file else buffer_size
         replay_buffer = PixelReplayBuffer(
-            capacity=buffer_size,
-            H=img_size,
-            W=img_size,
-            K=stack,
-            batch_size=batch_size,
-            seed=seed,
-            multi_binary=multi_binary,
-            n_buttons=n_buttons
+            capacity=buffer_size_to_use,
+            H=config.perception.input_height,
+            W=config.perception.input_width,
+            K=config.perception.input_channels,
+            batch_size=config.training.batch_size,
+            seed=config.training.seed,
+            multi_binary=config.world_model.multi_binary_actions,
+            n_buttons=config.world_model.n_buttons
         )
         
         # Resume from checkpoint if specified
@@ -330,6 +407,11 @@ def main(
         # Training loop
         console.print("[green]Starting training...")
         
+        total_steps = steps if not config_file else getattr(config.training, 'max_steps', 100000)
+        warmup_steps_to_use = warmup_steps if not config_file else 2000
+        log_interval_to_use = log_interval if not config_file else 5000
+        checkpoint_interval_to_use = checkpoint_interval if not config_file else 25000
+        
         step_count = 0
         episode_count = 0
         episode_reward = 0.0
@@ -337,7 +419,7 @@ def main(
         episode_steps = 0
         
         # Reset environment and adapter
-        frame, info = env.reset(seed=seed)
+        frame, info = env.reset(seed=config.training.seed)
         obs_tensor = adapter.reset(frame)
         agent.reset_episode()
         
@@ -350,11 +432,11 @@ def main(
             transient=True,
         ) as progress:
             
-            task = progress.add_task("Training...", total=steps)
+            task = progress.add_task("Training...", total=total_steps)
             
-            while step_count < steps:
+            while step_count < total_steps:
                 # Select action
-                if not warmup_complete and step_count < warmup_steps:
+                if not warmup_complete and step_count < warmup_steps_to_use:
                     # Random warmup
                     action = env.action_space.sample()
                 else:
@@ -372,7 +454,7 @@ def main(
                 # Compute intrinsic cost from info
                 frame_delta = adapter.get_frame_delta()
                 enemy_logit = None
-                if enable_monitors and monitors is not None:
+                if config.monitors and config.monitors.enabled and monitors is not None:
                     with torch.no_grad():
                         monitor_outputs = monitors(agent.encoder.encode(obs_tensor))
                         enemy_logit = monitor_outputs["enemy_logit"]
@@ -383,7 +465,7 @@ def main(
                 next_obs_uint8 = (next_obs_tensor.squeeze(0).cpu().numpy() * 255).astype(np.uint8)
                 
                 # Handle action storage based on mode
-                if multi_binary:
+                if config.world_model.multi_binary_actions:
                     # For multi-binary, action is already a numpy array
                     action_to_store = action if isinstance(action, np.ndarray) else np.array(action)
                 else:
@@ -406,31 +488,31 @@ def main(
                 
                 # Train periodically
                 if (warmup_complete and 
-                    len(replay_buffer) >= batch_size and 
-                    step_count % train_interval == 0):
+                    len(replay_buffer) >= config.training.batch_size and 
+                    step_count % config.training.train_interval == 0):
                     
-                    for _ in range(train_steps):
-                        batch = replay_buffer.sample(batch_size)
+                    for _ in range(config.training.train_steps):
+                        batch = replay_buffer.sample(config.training.batch_size)
                         # Move batch to device
                         for key in batch:
                             if isinstance(batch[key], torch.Tensor):
-                                batch[key] = batch[key].to(device)
+                                batch[key] = batch[key].to(config.training.device)
                         
                         # Train agent
                         train_metrics = agent.train_step(batch)
                 
                 # Log progress
-                if step_count % log_interval == 0:
+                if step_count % log_interval_to_use == 0:
                     buffer_stats = replay_buffer.get_stats()
                     console.print(
                         f"[green]Step {step_count}: "
-                        f"Buffer: {len(replay_buffer)}/{buffer_size}, "
+                        f"Buffer: {len(replay_buffer)}/{buffer_size_to_use}, "
                         f"Episodes: {episode_count}, "
                         f"Avg IC: {episode_ic/max(1, episode_steps):.3f}"
                     )
                 
                 # Save checkpoint
-                if step_count % checkpoint_interval == 0:
+                if step_count % checkpoint_interval_to_use == 0:
                     checkpoint_path = output_path / f"checkpoint_{step_count}.pt"
                     console.print(f"[blue]Saving checkpoint: {checkpoint_path}")
                     # TODO: Implement checkpoint saving

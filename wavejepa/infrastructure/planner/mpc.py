@@ -3,29 +3,38 @@
 import logging
 import time
 import random
-from typing import List, Optional, Union
+from typing import List, Optional, Union, Dict, Any
 
 import torch
 import numpy as np
 
 from wavejepa.config.schemas import PlannerConfig
 from wavejepa.domain.interfaces import WorldModel, Critic, Memory, Planner
-from wavejepa.domain.types import Action, ActionSequence, LatentGrid, Value, PlanSketch
+from wavejepa.domain.types import Action, ActionSequence, LatentGrid, Value
 from wavejepa.domain.planning import (
     PlanningResult, CandidateSequence, RandomShootingStrategy, CEMStrategy
 )
 
+# Import skills
+try:
+    from wavejepa.domain.skills import SkillLibrary, PlanSketch
+    SKILLS_AVAILABLE = True
+except ImportError:
+    SkillLibrary = None
+    PlanSketch = None
+    SKILLS_AVAILABLE = False
+
 # DOOM multi-binary action configuration
 DOOM_BUTTONS = [
     "MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", 
-    "TURN_LEFT", "TURN_RIGHT", "ATTACK"
+    "TURN_LEFT", "TURN_RIGHT", "ATTACK", "USE"
 ]
 
 DOOM_MUTEX_GROUPS = [
     [0, 1],  # MOVE_LEFT vs MOVE_RIGHT
     [2, 3],  # MOVE_FORWARD vs MOVE_BACKWARD
     [4, 5],  # TURN_LEFT vs TURN_RIGHT
-    # ATTACK (6) can be combined with any movement
+    # ATTACK (6) and USE (7) can be combined with movements
 ]
 
 
@@ -175,7 +184,7 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         self.cem_state: Optional[Dict[str, Any]] = None
         
         # Plan hints from LLM
-        self.plan_hints: Optional[PlanSketch] = None
+        self.plan_hints: Optional[Any] = None
         
         logger.info(
             f"MPC planner initialized: horizon={config.horizon}, "
@@ -474,7 +483,7 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         
         return total_value
 
-    def set_plan_hints(self, sketch: PlanSketch) -> None:
+    def set_plan_hints(self, sketch: Any) -> None:
         """Set plan hints from LLM for candidate seeding.
         
         Args:

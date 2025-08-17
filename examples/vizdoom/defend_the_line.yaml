@@ -1,0 +1,90 @@
+# Defend the Line scenario with strategic combat
+experiment_name: "vizdoom_defend_the_line"
+output_dir: "outputs/vizdoom/defend_the_line"
+
+# Environment configuration
+vizdoom:
+  scenario: "defend_the_line"
+  frame_skip: 4
+  resolution: 128
+  stack_frames: 4
+  buttons:
+    - "MOVE_LEFT"
+    - "MOVE_RIGHT"
+    - "ATTACK"
+    - "TURN_LEFT"
+    - "TURN_RIGHT"
+
+# Grid configuration
+grid:
+  channels: 64
+  height: 8
+  width: 8
+
+# Perception configuration  
+perception:
+  modality: "vision"
+  encoder_type: "conv"
+  input_channels: 4
+  input_height: 128
+  input_width: 128
+
+# World model configuration
+world_model:
+  ca_steps: 3
+  multi_binary_actions: true
+  n_buttons: 8
+  ema_tau: 0.995
+
+# Planner configuration for strategic combat
+planner:
+  horizon: 12
+  num_candidates: 120
+  use_cem: true
+  cem_iterations: 4
+  cem_elite_frac: 0.15
+  use_skills: true
+  skill_len: 5
+  max_skills: 35
+  p_use_skill: 0.5
+  lambda_uncert: 0.04
+
+# Intrinsic cost configuration
+intrinsic_cost:
+  cost_type: "doom"
+  preset: "defend_the_line"
+
+# Training configuration
+training:
+  max_steps_per_episode: 25000
+  batch_size: 32
+  world_model_lr: 3e-4
+  critic_lr: 3e-4
+  train_interval: 12
+  train_steps: 5
+  device: "auto"
+  seed: 42
+
+# Monitoring with enemy detection and heatmaps
+monitors:
+  enabled: true
+  predict_health: true
+  predict_ammo: true
+  predict_enemy: true
+  enemy_heatmap: true
+
+# Skills enabled for combat tactics
+skills:
+  enabled: true
+  skill_length: 5
+  max_skills: 35
+  p_use_skill: 0.5
+
+# LLM enabled with tactical hints
+llm:
+  enabled: true
+  provider: "offline"
+  prompt_type: "vizdoom_combat"
+  system_prompt: "You are a tactical AI helping an agent defend a line against enemy forces. Focus on positioning and target prioritization."
+  context_length: 120
+  hint_interval: 150

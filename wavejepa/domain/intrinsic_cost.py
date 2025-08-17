@@ -1,7 +1,7 @@
 """Immutable intrinsic cost functions."""
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import math
 
 import torch
@@ -259,16 +259,8 @@ class IntrinsicCostFactory:
     _cost_functions = {
         "cartpole": CartPoleIntrinsicCost,
         "vision": VisionIntrinsicCost,
+        "doom": None,  # Will be set to DoomIntrinsicCost after class definition
     }
-    
-    @classmethod
-    def _get_doom_cost_class(cls):
-        """Lazy import of DoomIC to avoid circular imports."""
-        try:
-            from wavejepa.domain.intrinsic_cost_doom import DoomIC
-            return DoomIC
-        except ImportError:
-            raise ImportError("DoomIC not available. Install doom dependencies.")
 
     @classmethod
     def create(
@@ -288,16 +280,15 @@ class IntrinsicCostFactory:
         Raises:
             ValueError: If cost_type is not supported
         """
-        # Handle doom cost type with lazy loading
+        # Handle doom cost type
         if cost_type == "doom":
-            doom_class = cls._get_doom_cost_class()
             if config is None:
-                return doom_class()
+                return DoomIntrinsicCost()
             else:
-                # Filter config to only include doom-specific parameters
-                doom_params = {k: v for k, v in config.items() 
-                             if k in ['w_damage', 'w_ammo', 'w_stall', 'stall_thresh']}
-                return doom_class(**doom_params)
+                # Extract preset and other doom-specific parameters
+                preset = config.get("preset", "basic")
+                doom_params = {k: v for k, v in config.items() if k != "preset"}
+                return DoomIntrinsicCost(preset=preset, **doom_params)
         
         if cost_type not in cls._cost_functions:
             available_types = list(cls._cost_functions.keys()) + ["doom"]
@@ -331,3 +322,223 @@ class IntrinsicCostFactory:
     def available_types(cls) -> list[str]:
         """Get list of available cost function types."""
         return list(cls._cost_functions.keys()) + ["doom"]
+
+
+# ViZDoom-specific intrinsic cost functions with scenario-aware presets
+class DoomIntrinsicCost(BaseIntrinsicCost):
+    """Intrinsic cost for ViZDoom environments with scenario-aware presets."""
+    
+    def __init__(
+        self,
+        w_damage: float = 5.0,
+        w_ammo: float = 0.1,
+        w_stall: float = 0.01,
+        w_position: float = 0.5,
+        w_navigation: float = 0.1,
+        stall_thresh: float = 0.02,
+        damage_scale: float = 0.01,
+        ammo_scale: float = 0.1,
+        preset: str = "basic"
+    ):
+        """Initialize ViZDoom intrinsic cost.
+        
+        Args:
+            w_damage: Weight for damage penalty
+            w_ammo: Weight for ammo usage penalty
+            w_stall: Weight for visual stagnation penalty
+            w_position: Weight for position-based penalties
+            w_navigation: Weight for navigation penalties
+            stall_thresh: Threshold for stagnation detection
+            damage_scale: Damage normalization scale
+            ammo_scale: Ammo usage normalization scale
+            preset: Scenario preset to apply
+        """
+        super().__init__()
+        
+        # Apply preset configuration
+        if preset in DOOM_IC_PRESETS:
+            preset_config = DOOM_IC_PRESETS[preset]
+            self.w_damage = preset_config.get("w_damage", w_damage)
+            self.w_ammo = preset_config.get("w_ammo", w_ammo)
+            self.w_stall = preset_config.get("w_stall", w_stall)
+            self.w_position = preset_config.get("w_position", w_position)
+            self.w_navigation = preset_config.get("w_navigation", w_navigation)
+        else:
+            self.w_damage = w_damage
+            self.w_ammo = w_ammo
+            self.w_stall = w_stall
+            self.w_position = w_position
+            self.w_navigation = w_navigation
+        
+        self.stall_thresh = stall_thresh
+        self.damage_scale = damage_scale
+        self.ammo_scale = ammo_scale
+        self.preset = preset
+    
+    def compute(self, observation: Observation) -> IntrinsicCost:
+        """Compute cost from observation (requires info dict with ViZDoom data)."""
+        if isinstance(observation, dict) and "info" in observation:
+            info = observation["info"]
+        elif hasattr(observation, 'info'):
+            info = observation.info
+        else:
+            # Fallback: assume observation is the info dict
+            info = observation
+        
+        return self._compute_doom_cost(info)
+    
+    def compute_from_latent(self, latent: LatentGrid) -> IntrinsicCost:
+        """Compute cost from latent representation.
+        
+        For ViZDoom, this is a placeholder that returns minimal cost
+        since the full implementation would require learned monitors.
+        """
+        # Placeholder: return small positive cost
+        return 0.01
+    
+    def _compute_doom_cost(self, info: Dict[str, Any]) -> IntrinsicCost:
+        """Compute ViZDoom-specific intrinsic cost."""
+        cost = 0.0
+        
+        # Damage penalty (immediate survival cost)
+        damage_taken = info.get("damage_taken", 0.0)
+        cost += self.w_damage * damage_taken * self.damage_scale
+        
+        # Ammo usage penalty (resource conservation)
+        ammo_used = info.get("ammo_used", 0.0)
+        cost += self.w_ammo * ammo_used * self.ammo_scale
+        
+        # Visual stagnation penalty (encourages exploration/movement)
+        frame_delta = info.get("frame_delta", 0.0)
+        if frame_delta < self.stall_thresh:
+            stall_penalty = self.w_stall * (self.stall_thresh - frame_delta)
+            cost += stall_penalty
+        
+        # Scenario-specific penalties
+        cost += self._scenario_specific_cost(info)
+        
+        return float(cost)
+    
+    def _scenario_specific_cost(self, info: Dict[str, Any]) -> float:
+        """Apply scenario-specific cost components."""
+        if self.preset == "defend_center":
+            # Penalize leaving center area (simplified position penalty)
+            episode_step = info.get("episode_step", 0)
+            if episode_step > 10:  # After initial steps
+                return self.w_position * 0.1  # Assume movement from center
+        
+        elif self.preset == "defend_the_line":
+            # Similar to defend_center but for line defense
+            episode_step = info.get("episode_step", 0)
+            if episode_step > 10:
+                return self.w_position * 0.05
+        
+        elif self.preset == "health_gathering":
+            # Encourage health pickups (negative cost for health gains)
+            health = info.get("health", 100.0)
+            prev_health = info.get("prev_health", 100.0)
+            health_gain = health - prev_health
+            if health_gain > 0:
+                return -self.w_position * health_gain * 0.01  # Reward health pickup
+        
+        elif self.preset in ["my_way_home", "take_cover"]:
+            # Navigation scenarios: penalize excessive turning/rapid movements
+            frame_delta = info.get("frame_delta", 0.0)
+            if frame_delta > 0.3:  # High visual change indicates rapid movement
+                return self.w_navigation * frame_delta
+        
+        return 0.0
+
+
+# Scenario-specific preset configurations
+DOOM_IC_PRESETS = {
+    "basic": {
+        "w_damage": 2.0,
+        "w_ammo": 0.05,
+        "w_stall": 0.005,
+        "w_position": 0.1,
+        "w_navigation": 0.05,
+    },
+    "deadly_corridor": {
+        "w_damage": 10.0,  # Heavy damage penalty
+        "w_ammo": 0.2,     # Strict ammo conservation
+        "w_stall": 0.02,   # Encourage lateral movement
+        "w_position": 0.3,
+        "w_navigation": 0.1,
+    },
+    "defend_center": {
+        "w_damage": 5.0,
+        "w_ammo": 0.1,
+        "w_stall": 0.005,
+        "w_position": 1.0,  # Heavy penalty for leaving center
+        "w_navigation": 0.05,
+    },
+    "defend_the_line": {
+        "w_damage": 5.0,
+        "w_ammo": 0.1,
+        "w_stall": 0.005,
+        "w_position": 0.8,  # Penalty for leaving line
+        "w_navigation": 0.05,
+    },
+    "health_gathering": {
+        "w_damage": 3.0,
+        "w_ammo": 0.02,    # Minimal ammo usage (mostly no combat)
+        "w_stall": 0.01,
+        "w_position": 0.2,  # Encourage movement to health packs
+        "w_navigation": 0.05,
+    },
+    "my_way_home": {
+        "w_damage": 2.0,
+        "w_ammo": 0.02,    # Minimal combat expected
+        "w_stall": 0.01,
+        "w_position": 0.1,
+        "w_navigation": 0.2,  # Penalize excessive turning
+    },
+    "take_cover": {
+        "w_damage": 8.0,   # High survival priority
+        "w_ammo": 0.05,
+        "w_stall": 0.005,
+        "w_position": 0.2,
+        "w_navigation": 0.15,  # Smooth movement to cover
+    },
+}
+
+
+def doom_ic(
+    info: Dict[str, Any], 
+    frame_delta: Optional[float] = None,
+    enemy_logit: Optional[torch.Tensor] = None,
+    weights: Optional[Dict[str, float]] = None,
+    preset: str = "basic"
+) -> float:
+    """Standalone function for ViZDoom intrinsic cost computation.
+    
+    Args:
+        info: Environment info dict with health, ammo, damage data
+        frame_delta: Frame change detection value (optional, can be in info)
+        enemy_logit: Enemy presence prediction (optional, for future use)
+        weights: Custom weight overrides
+        preset: Scenario preset name
+        
+    Returns:
+        Intrinsic cost value
+    """
+    # Create cost instance with preset
+    cost_fn = DoomIntrinsicCost(preset=preset)
+    
+    # Apply custom weights if provided
+    if weights:
+        for key, value in weights.items():
+            if hasattr(cost_fn, key):
+                setattr(cost_fn, key, value)
+    
+    # Add frame_delta to info if provided separately
+    if frame_delta is not None:
+        info = info.copy()
+        info["frame_delta"] = frame_delta
+    
+    return cost_fn._compute_doom_cost(info)
+
+
+# Register DoomIntrinsicCost with the factory
+IntrinsicCostFactory._cost_functions["doom"] = DoomIntrinsicCost

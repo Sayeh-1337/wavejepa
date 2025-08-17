@@ -10,11 +10,20 @@ logger = logging.getLogger(__name__)
 
 
 class Monitors(nn.Module):
-    """Auxiliary monitoring heads for health, ammo, and enemy presence."""
+    """Auxiliary monitoring heads for health, ammo, enemy presence, and optional heatmaps."""
     
-    def __init__(self, latent_channels: int):
+    def __init__(
+        self, 
+        latent_channels: int,
+        hidden_dim: int = 64,
+        enable_heatmap: bool = False,
+        heatmap_resolution: int = 32
+    ):
         super().__init__()
         self.latent_channels = latent_channels
+        self.hidden_dim = hidden_dim
+        self.enable_heatmap = enable_heatmap
+        self.heatmap_resolution = heatmap_resolution
         
         # Health prediction head
         self.health_head = self._build_mlp(latent_channels, 1)
@@ -25,14 +34,28 @@ class Monitors(nn.Module):
         # Enemy presence detection head (binary classification)
         self.enemy_head = self._build_mlp(latent_channels, 1)
         
-        logger.info(f"Monitors initialized with {latent_channels} input channels")
+        # Optional enemy heatmap head
+        if enable_heatmap:
+            self.heatmap_head = nn.Sequential(
+                nn.Conv2d(latent_channels, hidden_dim, 3, padding=1),
+                nn.ReLU(),
+                nn.Conv2d(hidden_dim, hidden_dim // 2, 3, padding=1),
+                nn.ReLU(),
+                nn.Conv2d(hidden_dim // 2, 1, 1),  # Output single channel heatmap
+                nn.Sigmoid()  # Normalize to [0,1]
+            )
+        
+        logger.info(
+            f"Monitors initialized: channels={latent_channels}, hidden_dim={hidden_dim}, "
+            f"heatmap={enable_heatmap}"
+        )
     
     def _build_mlp(self, input_dim: int, output_dim: int) -> nn.Module:
         """Build MLP for monitoring head."""
         return nn.Sequential(
-            nn.Linear(input_dim, 128),
+            nn.Linear(input_dim, self.hidden_dim),
             nn.ReLU(),
-            nn.Linear(128, output_dim)
+            nn.Linear(self.hidden_dim, output_dim)
         )
     
     def forward(self, latent: torch.Tensor) -> Dict[str, torch.Tensor]:
@@ -43,20 +66,38 @@ class Monitors(nn.Module):
         Returns:
             Dictionary with monitoring predictions
         """
-        # Global average pooling to get feature vector
+        # Global average pooling to get feature vector for scalar predictions
         if latent.dim() == 4:  # Batch mode
             x = latent.mean(dim=[2, 3])  # (B, C)
         elif latent.dim() == 3:  # Single sample
             x = latent.mean(dim=[1, 2])  # (C,)
+            latent = latent.unsqueeze(0)  # Add batch dim for heatmap
         else:
             raise ValueError(f"Expected 3D or 4D latent tensor, got {latent.dim()}D")
         
         # Apply monitoring heads
-        return {
+        outputs = {
             "health_hat": self.health_head(x).squeeze(-1),
             "ammo_hat": self.ammo_head(x).squeeze(-1),
             "enemy_logit": self.enemy_head(x).squeeze(-1),
         }
+        
+        # Add heatmap if enabled
+        if self.enable_heatmap:
+            heatmap = self.heatmap_head(latent)  # (B, 1, H, W)
+            
+            # Resize to target resolution if needed
+            if heatmap.shape[-1] != self.heatmap_resolution:
+                heatmap = nn.functional.interpolate(
+                    heatmap, 
+                    size=(self.heatmap_resolution, self.heatmap_resolution),
+                    mode='bilinear',
+                    align_corners=False
+                )
+            
+            outputs["enemy_heatmap"] = heatmap.squeeze(1)  # (B, H, W)
+        
+        return outputs
     
     def compute_loss(self, predictions: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]) -> torch.Tensor:
         """Compute monitoring loss from predictions and targets.
@@ -87,29 +128,51 @@ class Monitors(nn.Module):
             )
             loss += enemy_loss
         
+        # Heatmap loss (if available)
+        if "enemy_heatmap_target" in targets and "enemy_heatmap" in predictions:
+            heatmap_loss = nn.functional.mse_loss(
+                predictions["enemy_heatmap"], targets["enemy_heatmap_target"]
+            )
+            loss += 0.1 * heatmap_loss  # Lower weight for heatmap loss
+        
         return loss
 
 
-def create_monitors(latent_channels: int, device: str = "cpu") -> Monitors:
+def create_monitors(
+    latent_channels: int, 
+    hidden_dim: int = 64,
+    enable_heatmap: bool = False,
+    heatmap_resolution: int = 32,
+    device: str = "cpu"
+) -> Monitors:
     """Factory function to create monitoring heads.
     
     Args:
         latent_channels: Number of channels in latent representation
+        hidden_dim: Hidden dimension for monitor MLPs
+        enable_heatmap: Whether to enable enemy heatmap prediction
+        heatmap_resolution: Resolution of heatmap output
         device: Device to place the module on
         
     Returns:
         Configured Monitors module
     """
-    monitors = Monitors(latent_channels)
+    monitors = Monitors(
+        latent_channels=latent_channels,
+        hidden_dim=hidden_dim,
+        enable_heatmap=enable_heatmap,
+        heatmap_resolution=heatmap_resolution
+    )
     monitors.to(device)
     return monitors
 
 
-def extract_monitor_targets(info_batch: list) -> Dict[str, torch.Tensor]:
+def extract_monitor_targets(info_batch: list, enable_heatmap: bool = False) -> Dict[str, torch.Tensor]:
     """Extract monitoring targets from info batch.
     
     Args:
         info_batch: List of info dictionaries from environment steps
+        enable_heatmap: Whether to generate weak heatmap labels
         
     Returns:
         Dictionary with target tensors for monitoring
@@ -139,5 +202,35 @@ def extract_monitor_targets(info_batch: list) -> Dict[str, torch.Tensor]:
         "ammo": torch.tensor(ammo_values, dtype=torch.float32, device=device), 
         "enemy": torch.tensor(enemy_labels, dtype=torch.float32, device=device),
     }
+    
+    # Generate weak heatmap labels if requested
+    if enable_heatmap:
+        batch_size = len(info_batch)
+        heatmap_size = 32  # Default heatmap resolution
+        
+        # Simple heuristic: center hotspot when enemy present, uniform when not
+        heatmap_targets = []
+        for enemy_present in enemy_labels:
+            if enemy_present > 0.5:
+                # Create center hotspot for enemy presence
+                heatmap = torch.zeros(heatmap_size, heatmap_size)
+                center = heatmap_size // 2
+                radius = heatmap_size // 4
+                
+                y, x = torch.meshgrid(
+                    torch.arange(heatmap_size, dtype=torch.float32),
+                    torch.arange(heatmap_size, dtype=torch.float32),
+                    indexing='ij'
+                )
+                dist = torch.sqrt((x - center)**2 + (y - center)**2)
+                heatmap = torch.exp(-dist / radius)  # Gaussian-like hotspot
+                heatmap = heatmap / heatmap.max()  # Normalize
+            else:
+                # Uniform low activation when no enemy
+                heatmap = torch.full((heatmap_size, heatmap_size), 0.1)
+            
+            heatmap_targets.append(heatmap)
+        
+        targets["enemy_heatmap_target"] = torch.stack(heatmap_targets).to(device)
     
     return targets

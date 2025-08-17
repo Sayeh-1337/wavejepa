@@ -1,0 +1,76 @@
+# Defend Center scenario configuration
+experiment_name: "vizdoom_defend_center"
+output_dir: "outputs/vizdoom/defend_center"
+
+# Environment configuration
+vizdoom:
+  scenario: "defend_center"
+  frame_skip: 4
+  resolution: 128
+  stack_frames: 4
+  buttons:
+    - "TURN_LEFT"
+    - "TURN_RIGHT"
+    - "ATTACK"
+
+# Grid configuration
+grid:
+  channels: 64
+  height: 8
+  width: 8
+
+# Perception configuration
+perception:
+  modality: "vision"
+  encoder_type: "conv"
+  input_channels: 4
+  input_height: 128
+  input_width: 128
+
+# World model configuration
+world_model:
+  ca_steps: 3
+  multi_binary_actions: true
+  n_buttons: 8
+  ema_tau: 0.995
+
+# Planner configuration
+planner:
+  horizon: 10
+  num_candidates: 120
+  use_cem: true
+  cem_elite_frac: 0.25
+  cem_iters: 2
+  use_skills: false  # Defense scenarios rely more on reactive behavior
+  lambda_uncert: 0.1
+
+# Intrinsic cost configuration
+intrinsic_cost:
+  cost_type: "doom"
+  preset: "defend_center"
+
+# Training configuration
+training:
+  max_steps_per_episode: 25000
+  batch_size: 48
+  world_model_lr: 3e-4
+  critic_lr: 3e-4
+  train_interval: 8
+  train_steps: 6
+  device: "auto"
+  seed: 42
+
+# Monitoring configuration
+monitors:
+  enabled: true
+  predict_enemy: true
+  enemy_heatmap: true
+  heatmap_resolution: 32
+
+# Skills disabled for defensive scenario
+skills:
+  enabled: false
+
+# LLM with defensive focus
+llm:
+  enabled: false  # Can be enabled for advanced training

@@ -82,6 +82,12 @@ class WorldModelConfig(BaseModel):
         default=32, description="Action embedding dimension"
     )
     
+    # Multi-binary actions for ViZDoom
+    multi_binary_actions: bool = Field(
+        default=False, description="Enable multi-binary action embedding"
+    )
+    n_buttons: int = Field(default=8, description="Number of buttons for multi-binary")
+    
     # Ensemble configuration (M2)
     ensemble: int = Field(default=1, description="Number of CA models in ensemble")
     
@@ -158,11 +164,23 @@ class PlannerConfig(BaseModel):
     )
     
     # CEM parameters
-    cem_elite_ratio: float = Field(
-        default=0.1, description="CEM elite ratio"
-    )
+    use_cem: bool = Field(default=False, description="Enable CEM optimization")
+    cem_elite_frac: float = Field(default=0.2, description="CEM elite fraction")
+    cem_iters: int = Field(default=2, description="CEM iterations")
     cem_noise_std: float = Field(default=0.1, description="CEM noise std")
-    cem_enabled: bool = Field(default=False, description="Enable CEM strategy")
+    
+    # Skills integration
+    use_skills: bool = Field(default=False, description="Enable skills in planning")
+    skill_len: int = Field(default=5, description="Skill sequence length")
+    max_skills: int = Field(default=50, description="Maximum skills in library")
+    p_use_skill: float = Field(default=0.3, description="Probability of using skill")
+    
+    # Plan hints
+    use_plan_hints: bool = Field(default=False, description="Enable LLM plan hints")
+    hint_seed_fraction: float = Field(default=0.3, description="Fraction of candidates seeded by hints")
+    
+    # Uncertainty
+    lambda_uncert: float = Field(default=0.1, description="Uncertainty penalty weight")
     
     # Value computation
     rollout_steps: int = Field(
@@ -241,6 +259,74 @@ class TrainingConfig(BaseModel):
     )
 
 
+class VizDoomConfig(BaseModel):
+    """Configuration for ViZDoom environment."""
+    
+    scenario: Literal[
+        "basic", "deadly_corridor", "defend_center", "defend_the_line",
+        "health_gathering", "my_way_home", "take_cover"
+    ] = Field(default="basic", description="ViZDoom scenario")
+    
+    wad_path: Optional[str] = Field(
+        default=None, description="Custom WAD file path (overrides scenario)"
+    )
+    
+    frame_skip: int = Field(default=4, description="Number of frames to skip")
+    resolution: int = Field(default=128, description="Image resolution (square)")
+    
+    buttons: List[str] = Field(
+        default_factory=lambda: [
+            "MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD",
+            "TURN_LEFT", "TURN_RIGHT", "ATTACK", "USE"
+        ],
+        description="Available buttons for the scenario"
+    )
+    
+    # Vision processing
+    grayscale: bool = Field(default=True, description="Use grayscale rendering")
+    stack_frames: int = Field(default=4, description="Number of frames to stack")
+    
+    # Game variables to track
+    track_health: bool = Field(default=True, description="Track health changes")
+    track_ammo: bool = Field(default=True, description="Track ammo usage")
+    track_damage: bool = Field(default=True, description="Track damage taken")
+
+
+class SkillsConfig(BaseModel):
+    """Configuration for skill/macro action system."""
+    
+    enabled: bool = Field(default=False, description="Enable skills system")
+    skill_length: int = Field(default=5, description="Length of skill sequences")
+    max_skills: int = Field(default=50, description="Maximum skills in library")
+    p_use_skill: float = Field(default=0.3, description="Probability of using skill")
+    
+    # Skill discovery
+    min_episode_length: int = Field(
+        default=20, description="Minimum episode length for skill extraction"
+    )
+    skill_overlap_threshold: float = Field(
+        default=0.8, description="Threshold for skill similarity detection"
+    )
+
+
+class MonitorsConfig(BaseModel):
+    """Configuration for auxiliary prediction heads."""
+    
+    enabled: bool = Field(default=False, description="Enable monitor heads")
+    
+    # Monitor types
+    predict_health: bool = Field(default=True, description="Predict health changes")
+    predict_ammo: bool = Field(default=True, description="Predict ammo usage")
+    predict_enemy: bool = Field(default=True, description="Predict enemy presence")
+    
+    # Architecture
+    hidden_dim: int = Field(default=64, description="Monitor hidden dimension")
+    
+    # Enemy heatmap
+    enemy_heatmap: bool = Field(default=False, description="Generate enemy heatmap")
+    heatmap_resolution: int = Field(default=32, description="Heatmap spatial resolution")
+
+
 class IntrinsicCostConfig(BaseModel):
     """Configuration for intrinsic cost functions."""
     
@@ -274,11 +360,17 @@ class IntrinsicCostConfig(BaseModel):
         default=0.5, description="Visual change weight"
     )
     
-    # Doom-specific
+    # Doom-specific weights (scenario-aware presets)
     w_damage: float = Field(default=5.0, description="Weight for damage penalty")
     w_ammo: float = Field(default=0.1, description="Weight for ammo usage penalty")
     w_stall: float = Field(default=0.01, description="Weight for visual stagnation penalty")
+    w_position: float = Field(default=0.5, description="Weight for position penalty")
+    w_navigation: float = Field(default=0.1, description="Weight for navigation penalty")
+    
+    # Thresholds
     stall_thresh: float = Field(default=0.02, description="Threshold for stagnation detection")
+    damage_scale: float = Field(default=0.01, description="Damage normalization scale")
+    ammo_scale: float = Field(default=0.1, description="Ammo usage normalization scale")
 
 
 class EnvironmentConfig(BaseModel):
@@ -401,6 +493,11 @@ class WaveJEPAConfig(BaseModel):
     training: TrainingConfig = Field(default_factory=TrainingConfig)
     configurator: ConfiguratorConfig = Field(default_factory=ConfiguratorConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    
+    # ViZDoom-specific components
+    vizdoom: VizDoomConfig = Field(default_factory=VizDoomConfig)
+    skills: SkillsConfig = Field(default_factory=SkillsConfig)
+    monitors: MonitorsConfig = Field(default_factory=MonitorsConfig)
     
     # Global settings
     experiment_name: str = Field(
