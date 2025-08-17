@@ -88,8 +88,10 @@ class ValueCritic(nn.Module, Critic):
     def _process_latent(self, latent: LatentGrid) -> torch.Tensor:
         """Process latent grid to flat tensor."""
         if isinstance(latent, torch.Tensor):
-            latent_tensor = latent.to(self.device)
+            # Preserve the original tensor's device
+            latent_tensor = latent
         else:
+            # Convert other types to tensor on the critic's device
             latent_tensor = torch.tensor(latent, device=self.device, dtype=torch.float32)
         
         # Flatten

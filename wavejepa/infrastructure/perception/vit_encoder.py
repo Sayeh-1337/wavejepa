@@ -406,8 +406,10 @@ class ViTEncoder(nn.Module, Encoder):
     def encode(self, observation: Observation) -> LatentGrid:
         """Encode observation to latent grid (inference mode)."""
         if isinstance(observation, torch.Tensor):
-            obs_tensor = observation.to(self.device)
+            # Preserve the original tensor's device
+            obs_tensor = observation
         else:
+            # Convert other types to tensor on the encoder's device
             obs_tensor = torch.tensor(observation, device=self.device, dtype=torch.float32)
         
         if obs_tensor.dim() == 3:

@@ -160,8 +160,10 @@ class VectorEncoder(nn.Module, Encoder):
         """
         # Convert to tensor if needed
         if isinstance(observation, torch.Tensor):
-            obs_tensor = observation.to(self.device)
+            # Preserve the original tensor's device
+            obs_tensor = observation
         else:
+            # Convert other types to tensor on the encoder's device
             obs_tensor = torch.tensor(observation, device=self.device, dtype=torch.float32)
         
         # Ensure correct shape

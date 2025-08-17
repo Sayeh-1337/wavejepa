@@ -102,8 +102,10 @@ class ConvEncoder(nn.Module, Encoder):
     def forward(self, observation: Observation) -> LatentGrid:
         """Forward pass with gradients."""
         if isinstance(observation, torch.Tensor):
-            obs_tensor = observation.to(self.device)
+            # Preserve the original tensor's device
+            obs_tensor = observation
         else:
+            # Convert other types to tensor on the encoder's device
             obs_tensor = torch.tensor(observation, device=self.device, dtype=torch.float32)
         
         if obs_tensor.dim() == 3:
