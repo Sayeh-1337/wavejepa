@@ -1,0 +1,128 @@
+# Deadly Corridor Optimized Configuration
+# Specifically designed for better performance in the deadly corridor scenario
+
+experiment_name: "deadly_corridor_optimized"
+output_dir: "outputs/deadly_corridor_optimized"
+
+# VizDoom environment configuration
+vizdoom:
+  scenario: "deadly_corridor"
+  frame_skip: 4
+  resolution: 64  # Good balance between detail and memory
+  stack_frames: 4
+  buttons: ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT", "ATTACK"]
+
+# Grid configuration (optimized for deadly corridor)
+grid:
+  channels: 48  # Increased for better representation
+  height: 8
+  width: 8
+
+# Perception configuration
+perception:
+  modality: "vision"
+  encoder_type: "conv"  # More memory efficient than ViT
+  input_channels: 4
+  input_height: 64
+  input_width: 64
+  patch_size: 3
+  hidden_dims: [64, 128, 256]  # Progressive feature extraction
+
+# World model configuration (optimized for deadly corridor)
+world_model:
+  ca_steps: 3  # Full CA steps for better prediction
+  action_dim: 7  # Multi-binary actions
+  ema_tau: 0.995
+  multi_binary_actions: true
+  perception_kernel_size: 3
+  update_hidden_dim: 128
+  action_embedding_dim: 64
+
+# Critic configuration (optimized for deadly corridor)
+critic:
+  gamma: 0.99  # Higher discount for long-term planning
+  value_loss_weight: 1.0
+  ic_loss_weight: 0.2  # Increased intrinsic cost weight
+
+# HDC memory configuration (optimized for deadly corridor)
+hdc:
+  retrieval_top_k: 6  # More memory retrieval for complex scenarios
+  hv_dim: 1024
+  max_episodes: 500
+  cleanup_interval: 50
+
+# Planner configuration (optimized for deadly corridor)
+planner:
+  horizon: 10  # Longer horizon for corridor navigation
+  num_candidates: 128  # More candidates for better planning
+  strategy: "random"
+  random_ratio: 0.6
+  hdc_ratio: 0.4
+
+# Training configuration (optimized for deadly corridor)
+training:
+  max_steps_per_episode: 2000  # Longer episodes for corridor completion
+  world_model_lr: 2e-4  # Slightly lower learning rate for stability
+  critic_lr: 2e-4
+  batch_size: 24  # Larger batch for better gradients
+  train_interval: 15  # More frequent training
+  train_steps: 3  # More training steps per interval
+  device: "auto"
+  seed: 42
+  warmup_episodes: 20  # More warmup for complex scenario
+
+# Intrinsic cost configuration (optimized for deadly corridor)
+intrinsic_cost:
+  cost_type: "doom"
+  preset: "deadly_corridor"
+  w_damage: 2.0  # Higher damage penalty
+  w_ammo: 0.3  # Moderate ammo penalty
+  w_stall: 0.05  # Lower stall penalty for movement
+  w_position: 0.2  # Position penalty for navigation
+  w_navigation: 0.3  # Higher navigation reward
+  stall_thresh: 0.05
+  damage_scale: 0.5
+  ammo_scale: 0.2
+
+# Environment configuration
+environment:
+  name: "VizDoom"
+
+# Configurator configuration
+configurator:
+  type: "adaptive"
+  initial_horizon: 10
+  initial_candidates: 128
+
+# Monitoring configuration (enabled for deadly corridor)
+monitors:
+  enabled: true  # Enable monitors for better situational awareness
+  predict_health: true
+  predict_ammo: true
+  predict_enemy: true
+  hidden_dim: 64
+
+# Skills configuration (enabled for deadly corridor)
+skills:
+  enabled: true  # Enable skills for complex navigation
+  skill_length: 6
+  max_skills: 30
+  p_use_skill: 0.4
+
+# LLM configuration (enabled for deadly corridor)
+llm:
+  enabled: true
+  provider: "offline_testing"
+  replanning_interval: 30  # More frequent replanning
+  pref_max: 0.2
+  temperature: 0.1  # Lower temperature for more focused guidance
+
+# Memory optimization settings
+memory_optimization:
+  enabled: true
+  memory_monitor_interval: 500
+  gradient_accumulation_steps: 1
+  chunk_size: 12
+  clear_memory_interval: 1000
+  max_ram_usage_percent: 75
+  max_gpu_usage_gb: 6
