@@ -236,7 +236,7 @@ class Agent:
             Training metrics
         """
         obs = batch["observations"]  # (B, K, H, W)
-        actions = batch["actions"]   # (B,)
+        actions = batch["actions"]   # (B,) for discrete or (B, n_buttons) for multi-binary
         next_obs = batch["next_observations"]  # (B, K, H, W)
         dones = batch["dones"]      # (B,)
         
@@ -270,7 +270,7 @@ class Agent:
         
         Args:
             obs: Current observations (B, K, H, W)
-            actions: Actions taken (B,)
+            actions: Actions taken (B,) for discrete or (B, n_buttons) for multi-binary
             next_obs: Next observations (B, K, H, W)
             
         Returns:
@@ -286,9 +286,18 @@ class Agent:
         # Predict next latents using world model
         predicted_latents = []
         for i in range(current_latents.shape[0]):
+            # Handle action based on whether it's multi-binary or discrete
+            action = actions[i]
+            if action.dim() > 0 and action.numel() > 1:
+                # Multi-binary action - pass the tensor directly
+                action_to_use = action.cpu().numpy()
+            else:
+                # Discrete action - convert to scalar
+                action_to_use = action.item()
+                
             pred_latent = self.world_model.predict(
                 current_latents[i:i+1].squeeze(0),  # (C, h, w)
-                actions[i].item(),
+                action_to_use,
                 steps=1
             )
             predicted_latents.append(pred_latent)
