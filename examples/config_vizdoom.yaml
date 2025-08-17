@@ -76,7 +76,7 @@ environment:
   render_mode: null
   render_interval: 100
   env_kwargs:
-    scenario: "basic.wad"
+    scenario: "basic"
     resolution: [128, 128]
     frame_skip: 4
     grayscale: true

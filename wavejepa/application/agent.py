@@ -254,7 +254,7 @@ class Agent:
             return {}
 
     def _train_step_pixels(self, batch: Dict[str, torch.Tensor]) -> Dict[str, float]:
-        """Training step for pixel observations.
+        """Training step for pixel observations with memory optimization.
         
         Args:
             batch: Batch from PixelReplayBuffer
@@ -262,20 +262,27 @@ class Agent:
         Returns:
             Training metrics
         """
-        obs = batch["observations"]  # (B, K, H, W)
-        actions = batch["actions"]   # (B,) for discrete or (B, n_buttons) for multi-binary
-        next_obs = batch["next_observations"]  # (B, K, H, W)
-        dones = batch["dones"]      # (B,)
+        # Move batch to device and ensure proper memory management
+        obs = batch["observations"].to(self.config.training.device)  # (B, K, H, W)
+        actions = batch["actions"].to(self.config.training.device)   # (B,) for discrete or (B, n_buttons) for multi-binary
+        next_obs = batch["next_observations"].to(self.config.training.device)  # (B, K, H, W)
+        dones = batch["dones"].to(self.config.training.device)      # (B,)
         
-        # World model training (JEPA loss)
-        world_model_loss = self._world_model_loss_pixels(obs, actions, next_obs)
+        # World model training (JEPA loss) with memory optimization
+        world_model_loss = self._world_model_loss_pixels_optimized(obs, actions, next_obs)
         
-        # Critic training 
-        critic_loss = self._critic_loss_pixels(obs, batch["intrinsic_costs"], next_obs, dones)
+        # Critic training with memory optimization
+        critic_loss = self._critic_loss_pixels_optimized(obs, batch["intrinsic_costs"], next_obs, dones)
         
         # Update target encoder with EMA
         if hasattr(self.encoder, 'target_encoder'):
             self._update_target_encoder()
+        
+        # Clear gradients to free memory
+        if hasattr(self.world_model, 'optimizer'):
+            self.world_model.optimizer.zero_grad()
+        if hasattr(self.critic, 'optimizer'):
+            self.critic.optimizer.zero_grad()
         
         metrics = {
             "world_model_loss": float(world_model_loss),
@@ -287,13 +294,13 @@ class Agent:
         
         return metrics
 
-    def _world_model_loss_pixels(
+    def _world_model_loss_pixels_optimized(
         self,
         obs: torch.Tensor,
         actions: torch.Tensor,
         next_obs: torch.Tensor
     ) -> torch.Tensor:
-        """Compute JEPA loss for pixel observations.
+        """Compute JEPA loss for pixel observations with memory optimization.
         
         Args:
             obs: Current observations (B, K, H, W)
@@ -303,53 +310,80 @@ class Agent:
         Returns:
             JEPA loss tensor
         """
-        # Encode current observations
+        batch_size = obs.shape[0]
+        
+        # Process in smaller chunks to reduce memory usage
+        chunk_size = min(batch_size, 16)  # Process 16 samples at a time
         current_latents = []
-        for i in range(obs.shape[0]):
-            latent = self._encode_pixels(obs[i:i+1])  # (1, C, h, w)
-            current_latents.append(latent)
-        current_latents = torch.stack(current_latents)  # (B, C, h, w)
-        
-        # Predict next latents using world model
         predicted_latents = []
-        for i in range(current_latents.shape[0]):
-            # Handle action based on whether it's multi-binary or discrete
-            action = actions[i]
-            if action.dim() > 0 and action.numel() > 1:
-                # Multi-binary action - pass the tensor directly
-                action_to_use = action.cpu().numpy()
-            else:
-                # Discrete action - convert to scalar
-                action_to_use = action.item()
-                
-            pred_latent = self.world_model.predict(
-                current_latents[i:i+1].squeeze(0),  # (C, h, w)
-                action_to_use,
-                steps=1
-            )
-            predicted_latents.append(pred_latent)
-        predicted_latents = torch.stack(predicted_latents)  # (B, C, h, w)
+        target_latents = []
         
-        # Get target latents (no gradients)
-        with torch.no_grad():
-            target_latents = []
-            if hasattr(self.encoder, 'target_encoder'):
-                target_encoder = self.encoder.target_encoder
-            else:
-                target_encoder = self.encoder
-                
-            for i in range(next_obs.shape[0]):
-                if hasattr(target_encoder, 'forward'):
-                    target_latent = target_encoder.forward(next_obs[i:i+1])
+        for i in range(0, batch_size, chunk_size):
+            end_idx = min(i + chunk_size, batch_size)
+            chunk_obs = obs[i:end_idx]
+            chunk_next_obs = next_obs[i:end_idx]
+            chunk_actions = actions[i:end_idx]
+            
+            # Encode current observations
+            chunk_current_latents = []
+            for j in range(chunk_obs.shape[0]):
+                with torch.no_grad():  # Reduce memory usage during encoding
+                    latent = self._encode_pixels(chunk_obs[j:j+1])  # (1, C, h, w)
+                    chunk_current_latents.append(latent)
+            chunk_current_latents = torch.cat(chunk_current_latents, dim=0)  # (chunk_size, C, h, w)
+            current_latents.append(chunk_current_latents)
+            
+            # Predict next latents using world model
+            chunk_predicted_latents = []
+            for j in range(chunk_current_latents.shape[0]):
+                # Handle action based on whether it's multi-binary or discrete
+                action = chunk_actions[j]
+                if action.dim() > 0 and action.numel() > 1:
+                    # Multi-binary action - pass the tensor directly
+                    action_to_use = action.cpu().numpy()
                 else:
-                    target_latent = target_encoder.encode(next_obs[i:i+1])
-                target_latents.append(target_latent.squeeze(0))
-            target_latents = torch.stack(target_latents)  # (B, C, h, w)
+                    # Discrete action - convert to scalar
+                    action_to_use = action.item()
+                    
+                pred_latent = self.world_model.predict(
+                    chunk_current_latents[j:j+1].squeeze(0),  # (C, h, w)
+                    action_to_use,
+                    steps=1
+                )
+                chunk_predicted_latents.append(pred_latent)
+            chunk_predicted_latents = torch.stack(chunk_predicted_latents)  # (chunk_size, C, h, w)
+            predicted_latents.append(chunk_predicted_latents)
+            
+            # Get target latents (no gradients)
+            with torch.no_grad():
+                if hasattr(self.encoder, 'target_encoder'):
+                    target_encoder = self.encoder.target_encoder
+                else:
+                    target_encoder = self.encoder
+                    
+                chunk_target_latents = []
+                for j in range(chunk_next_obs.shape[0]):
+                    if hasattr(target_encoder, 'forward'):
+                        target_latent = target_encoder.forward(chunk_next_obs[j:j+1])
+                    else:
+                        target_latent = target_encoder.encode(chunk_next_obs[j:j+1])
+                    chunk_target_latents.append(target_latent.squeeze(0))
+                chunk_target_latents = torch.stack(chunk_target_latents)  # (chunk_size, C, h, w)
+                target_latents.append(chunk_target_latents)
+            
+            # Clear intermediate tensors to free memory
+            del chunk_obs, chunk_next_obs, chunk_actions, chunk_current_latents, chunk_predicted_latents, chunk_target_latents
         
-        # Cosine similarity loss
+        # Concatenate all chunks
+        current_latents = torch.cat(current_latents, dim=0)  # (B, C, h, w)
+        predicted_latents = torch.cat(predicted_latents, dim=0)  # (B, C, h, w)
+        target_latents = torch.cat(target_latents, dim=0)  # (B, C, h, w)
+        
+        # Compute cosine similarity loss efficiently
         pred_flat = predicted_latents.view(predicted_latents.shape[0], -1)
         target_flat = target_latents.view(target_latents.shape[0], -1)
         
+        # Normalize vectors for cosine similarity
         pred_norm = torch.nn.functional.normalize(pred_flat, dim=1)
         target_norm = torch.nn.functional.normalize(target_flat, dim=1)
         
@@ -359,16 +393,19 @@ class Agent:
         # Convert to loss (1 - similarity, so lower is better)
         loss = torch.tensor(1.0, device=cos_sim.device) - cos_sim.mean()
         
+        # Clear intermediate tensors
+        del current_latents, predicted_latents, target_latents, pred_flat, target_flat, pred_norm, target_norm, cos_sim
+        
         return loss
 
-    def _critic_loss_pixels(
+    def _critic_loss_pixels_optimized(
         self,
         obs: torch.Tensor,
         intrinsic_costs: torch.Tensor,
         next_obs: torch.Tensor,
         dones: torch.Tensor
     ) -> torch.Tensor:
-        """Compute critic loss for pixel observations.
+        """Compute critic loss for pixel observations with memory optimization.
         
         Args:
             obs: Current observations (B, K, H, W)
@@ -379,36 +416,66 @@ class Agent:
         Returns:
             Critic loss tensor
         """
-        # Encode observations to latents
+        batch_size = obs.shape[0]
+        chunk_size = min(batch_size, 16)  # Process 16 samples at a time
+        
         current_latents = []
         next_latents = []
-        
-        for i in range(obs.shape[0]):
-            curr_latent = self._encode_pixels(obs[i:i+1]).squeeze(0)  # (C, h, w)
-            current_latents.append(curr_latent)
-            
-            next_latent = self._encode_pixels(next_obs[i:i+1]).squeeze(0)  # (C, h, w)
-            next_latents.append(next_latent)
-            
-        current_latents = torch.stack(current_latents)  # (B, C, h, w)
-        next_latents = torch.stack(next_latents)  # (B, C, h, w)
-        
-        # Get value predictions
         current_values = []
         next_values = []
         predicted_costs = []
         
-        for i in range(current_latents.shape[0]):
-            curr_val, curr_ic = self.critic.forward(current_latents[i])
-            current_values.append(curr_val)
-            predicted_costs.append(curr_ic)
+        for i in range(0, batch_size, chunk_size):
+            end_idx = min(i + chunk_size, batch_size)
+            chunk_obs = obs[i:end_idx]
+            chunk_next_obs = next_obs[i:end_idx]
+            chunk_dones = dones[i:end_idx]
             
-            if not dones[i]:
-                next_val, _ = self.critic.forward(next_latents[i])
-                next_values.append(next_val)
-            else:
-                # Append 0.0 float for consistency (critic returns floats)
-                next_values.append(0.0)
+            # Encode observations to latents
+            chunk_current_latents = []
+            chunk_next_latents = []
+            
+            for j in range(chunk_obs.shape[0]):
+                with torch.no_grad():  # Reduce memory usage during encoding
+                    curr_latent = self._encode_pixels(chunk_obs[j:j+1]).squeeze(0)  # (C, h, w)
+                    chunk_current_latents.append(curr_latent)
+                    
+                    next_latent = self._encode_pixels(chunk_next_obs[j:j+1]).squeeze(0)  # (C, h, w)
+                    chunk_next_latents.append(next_latent)
+                    
+            chunk_current_latents = torch.stack(chunk_current_latents)  # (chunk_size, C, h, w)
+            chunk_next_latents = torch.stack(chunk_next_latents)  # (chunk_size, C, h, w)
+            
+            current_latents.append(chunk_current_latents)
+            next_latents.append(chunk_next_latents)
+            
+            # Get value predictions
+            chunk_current_values = []
+            chunk_next_values = []
+            chunk_predicted_costs = []
+            
+            for j in range(chunk_current_latents.shape[0]):
+                curr_val, curr_ic = self.critic.forward(chunk_current_latents[j])
+                chunk_current_values.append(curr_val)
+                chunk_predicted_costs.append(curr_ic)
+                
+                if not chunk_dones[j]:
+                    next_val, _ = self.critic.forward(chunk_next_latents[j])
+                    chunk_next_values.append(next_val)
+                else:
+                    # Append 0.0 float for consistency (critic returns floats)
+                    chunk_next_values.append(0.0)
+            
+            current_values.extend(chunk_current_values)
+            next_values.extend(chunk_next_values)
+            predicted_costs.extend(chunk_predicted_costs)
+            
+            # Clear intermediate tensors
+            del chunk_obs, chunk_next_obs, chunk_dones, chunk_current_latents, chunk_next_latents, chunk_current_values, chunk_next_values, chunk_predicted_costs
+        
+        # Concatenate all chunks
+        current_latents = torch.cat(current_latents, dim=0)  # (B, C, h, w)
+        next_latents = torch.cat(next_latents, dim=0)  # (B, C, h, w)
         
         device = intrinsic_costs.device
         current_values = torch.tensor(current_values, device=device)
@@ -430,6 +497,9 @@ class Agent:
             self.config.critic.value_loss_weight * value_loss +
             self.config.critic.ic_loss_weight * ic_loss
         )
+        
+        # Clear intermediate tensors
+        del current_latents, next_latents, current_values, next_values, predicted_costs, td_targets
         
         return total_loss
 

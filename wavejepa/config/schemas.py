@@ -432,6 +432,51 @@ class ConfiguratorConfig(BaseModel):
     )
 
 
+class MemoryOptimizationConfig(BaseModel):
+    """Configuration for memory optimization features."""
+    
+    enabled: bool = Field(default=True, description="Enable memory optimization")
+    memory_monitor_interval: int = Field(
+        default=1000, description="Steps between memory monitoring"
+    )
+    gradient_accumulation_steps: int = Field(
+        default=1, description="Gradient accumulation steps"
+    )
+    chunk_size: int = Field(
+        default=8, description="Chunk size for processing"
+    )
+    clear_memory_interval: int = Field(
+        default=1000, description="Steps between memory clearing"
+    )
+    max_ram_usage_percent: float = Field(
+        default=80.0, description="Maximum RAM usage percentage before clearing"
+    )
+    max_gpu_usage_gb: float = Field(
+        default=6.0, description="Maximum GPU usage in GB before clearing"
+    )
+    
+    @field_validator("memory_monitor_interval", "gradient_accumulation_steps", "chunk_size", "clear_memory_interval")
+    @classmethod
+    def validate_positive_int(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("Value must be positive")
+        return v
+    
+    @field_validator("max_ram_usage_percent")
+    @classmethod
+    def validate_ram_percent(cls, v: float) -> float:
+        if v < 0.0 or v > 100.0:
+            raise ValueError("RAM usage percentage must be between 0.0 and 100.0")
+        return v
+    
+    @field_validator("max_gpu_usage_gb")
+    @classmethod
+    def validate_gpu_usage(cls, v: float) -> float:
+        if v < 0.0:
+            raise ValueError("GPU usage must be non-negative")
+        return v
+
+
 class LLMConfig(BaseModel):
     """Configuration for LLM integration."""
     
@@ -499,6 +544,9 @@ class WaveJEPAConfig(BaseModel):
     vizdoom: VizDoomConfig = Field(default_factory=VizDoomConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     monitors: MonitorsConfig = Field(default_factory=MonitorsConfig)
+    
+    # Memory optimization
+    memory_optimization: MemoryOptimizationConfig = Field(default_factory=MemoryOptimizationConfig)
     
     # Global settings
     experiment_name: str = Field(

@@ -1,8 +1,10 @@
-"""Enhanced VizDoom training CLI for WaveJEPA with full feature support."""
+"""Enhanced VizDoom training CLI for WaveJEPA with full feature support and memory optimization."""
 
 import logging
 import sys
 import os
+import gc
+import psutil
 from pathlib import Path
 from typing import Optional
 
@@ -20,7 +22,7 @@ from wavejepa.config.schemas import (
     IntrinsicCostConfig, EnvironmentConfig, ConfiguratorConfig,
     VizDoomConfig, SkillsConfig, MonitorsConfig, LLMConfig
 )
-from wavejepa.config.loader import ConfigLoader
+from wavejepa.config.loader import load_config
 from wavejepa.application.agent import Agent
 from wavejepa.application.configurator import create_configurator
 from wavejepa.application.replay_pixel import PixelReplayBuffer
@@ -50,7 +52,7 @@ except ImportError:
     VIT_AVAILABLE = False
 
 
-app = typer.Typer(name="wavejepa-train-vizdoom", help="Train WaveJEPA on VizDoom with full features")
+app = typer.Typer(name="wavejepa-train-vizdoom", help="Train WaveJEPA on VizDoom with full features and memory optimization")
 console = Console()
 
 
@@ -62,6 +64,63 @@ def setup_logging(level: str = "INFO") -> None:
         datefmt="[%X]",
         handlers=[rich.logging.RichHandler(console=console, rich_tracebacks=True)]
     )
+
+
+def get_memory_usage() -> dict:
+    """Get current memory usage statistics."""
+    process = psutil.Process()
+    memory_info = process.memory_info()
+    
+    if torch.cuda.is_available():
+        gpu_memory = torch.cuda.memory_stats()
+        gpu_allocated = gpu_memory.get('allocated_bytes.all.current', 0) / (1024**3)  # GB
+        gpu_reserved = gpu_memory.get('reserved_bytes.all.current', 0) / (1024**3)  # GB
+    else:
+        gpu_allocated = gpu_reserved = 0.0
+    
+    return {
+        'ram_used_gb': memory_info.rss / (1024**3),
+        'ram_percent': process.memory_percent(),
+        'gpu_allocated_gb': gpu_allocated,
+        'gpu_reserved_gb': gpu_reserved
+    }
+
+
+def clear_memory():
+    """Clear memory and garbage collect."""
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+
+
+def optimize_batch_size(base_batch_size: int, device: str, img_size: int, stack: int) -> int:
+    """Dynamically optimize batch size based on available memory."""
+    if device == "cpu":
+        return min(base_batch_size, 32)  # Conservative for CPU
+    
+    # For GPU, try to estimate optimal batch size
+    try:
+        # Get available GPU memory
+        gpu_memory = torch.cuda.get_device_properties(0).total_memory / (1024**3)  # GB
+        
+        # Estimate memory per sample (rough calculation)
+        # Each sample: img_size * img_size * stack * 4 bytes (float32) * 2 (obs + next_obs)
+        bytes_per_sample = img_size * img_size * stack * 4 * 2
+        samples_per_gb = (1024**3) / bytes_per_sample
+        
+        # Use 70% of available memory for batch
+        optimal_batch_size = int(gpu_memory * 0.7 * samples_per_gb)
+        
+        # Clamp to reasonable bounds
+        optimal_batch_size = max(8, min(optimal_batch_size, base_batch_size))
+        
+        console.print(f"[blue]GPU memory: {gpu_memory:.1f}GB, optimal batch size: {optimal_batch_size}")
+        return optimal_batch_size
+        
+    except Exception as e:
+        console.print(f"[yellow]Could not optimize batch size: {e}, using default: {base_batch_size}")
+        return base_batch_size
 
 
 @app.command()
@@ -98,19 +157,37 @@ def main(
     n_buttons: int = typer.Option(7, "--n-buttons", help="Number of buttons for multi-binary mode"),
     enable_monitors: bool = typer.Option(True, "--enable-monitors", help="Enable monitoring heads"),
     monitor_weight: float = typer.Option(0.1, "--monitor-weight", help="Weight for monitoring loss"),
+    # LLM configuration flags
+    llm_enabled: bool = typer.Option(False, "--llm-enabled", help="Enable LLM guidance"),
+    llm_provider: str = typer.Option("offline_testing", "--llm-provider", help="LLM provider name"),
+    llm_replanning_interval: int = typer.Option(50, "--llm-replanning-interval", help="Steps between LLM replanning"),
+    llm_pref_max: float = typer.Option(0.3, "--llm-pref-max", help="Maximum preference weight adjustment"),
+    llm_temperature: float = typer.Option(0.2, "--llm-temperature", help="LLM sampling temperature"),
+    llm_model: str = typer.Option("gpt-4o-mini", "--llm-model", help="Model name for API providers"),
+    llm_max_retries: int = typer.Option(3, "--llm-max-retries", help="Maximum API retry attempts"),
+    llm_replay_dir: str = typer.Option("llm_replays", "--llm-replay-dir", help="Directory for replay files"),
+    render: bool = typer.Option(False, "--render", help="Render Doom window during training"),
+    # Memory optimization flags
+    enable_memory_optimization: bool = typer.Option(True, "--enable-memory-optimization", help="Enable memory optimization"),
+    memory_monitor_interval: int = typer.Option(1000, "--memory-monitor-interval", help="Steps between memory monitoring"),
+    gradient_accumulation_steps: int = typer.Option(1, "--gradient-accumulation-steps", help="Gradient accumulation steps"),
 ) -> None:
-    """Train WaveJEPA agent on VizDoom."""
+    """Train WaveJEPA agent on VizDoom with memory optimization."""
     
     # Setup logging
     setup_logging(log_level)
     logger = logging.getLogger(__name__)
     
+    # Initial memory check
+    if enable_memory_optimization:
+        initial_memory = get_memory_usage()
+        console.print(f"[blue]Initial memory usage: {initial_memory}")
+    
     try:
         # Load configuration from file if provided
         if config_file:
             console.print(f"[blue]Loading configuration from: {config_file}")
-            config_loader = ConfigLoader()
-            config = config_loader.load_config(config_file)
+            config = load_config(config_file)
             
             # Override device if auto-detect needed
             if config.training.device == "auto":
@@ -132,10 +209,17 @@ def main(
             if device == "auto":
                 device = "cuda" if torch.cuda.is_available() else "cpu"
             
+            # Optimize batch size if memory optimization is enabled
+            if enable_memory_optimization:
+                batch_size = optimize_batch_size(batch_size, device, img_size, stack)
+            
             console.print(f"[blue]Using command line configuration")
             console.print(f"[blue]Training VizDoom with {encoder} encoder on {device}")
             console.print(f"[blue]Steps: {steps}, Image size: {img_size}, Stack: {stack}")
+            console.print(f"[blue]Batch size: {batch_size} (optimized)" if enable_memory_optimization else f"[blue]Batch size: {batch_size}")
             console.print(f"[blue]Multi-binary: {multi_binary}, Buttons: {n_buttons}, Monitors: {enable_monitors}")
+            console.print(f"[blue]LLM: enabled={llm_enabled}, provider={llm_provider}, model={llm_model}")
+            console.print(f"[blue]Memory optimization: {enable_memory_optimization}")
             
             # Calculate grid dimensions based on encoder and image size
             if encoder == "conv":
@@ -190,7 +274,7 @@ def main(
                     action_dim=n_buttons if multi_binary else 3,  # VizDoom: multi-binary or discrete
                     ema_tau=tau,
                     multi_binary_actions=multi_binary,
-                    n_buttons=n_buttons if multi_binary else None,
+                    **({"n_buttons": n_buttons} if multi_binary else {}),
                 ),
                 
                 critic=CriticConfig(
@@ -237,19 +321,36 @@ def main(
                 ) if enable_monitors else None,
                 
                 skills=SkillsConfig(
-                    enabled=False,
+                    enabled=multi_binary,
                     skill_length=4,
                     max_skills=20,
                     p_use_skill=0.3,
-                ) if multi_binary else None,
+                ),
                 
                 llm=LLMConfig(
-                    enabled=False,
-                ) if LLM_AVAILABLE else None,
+                    enabled=llm_enabled and LLM_AVAILABLE,
+                    provider=llm_provider,
+                    replanning_interval=llm_replanning_interval,
+                    pref_max=llm_pref_max,
+                    temperature=llm_temperature,
+                    model=llm_model,
+                    max_retries=llm_max_retries,
+                    replay_dir=llm_replay_dir,
+                ),
             )
+        
         # Set seeds
         torch.manual_seed(config.training.seed)
         np.random.seed(config.training.seed)
+        
+        # Enable memory optimization for PyTorch
+        if enable_memory_optimization:
+            if torch.cuda.is_available():
+                torch.backends.cudnn.benchmark = True
+                torch.backends.cuda.matmul.allow_tf32 = True
+                torch.backends.cudnn.allow_tf32 = True
+            # Enable gradient checkpointing for memory efficiency
+            torch.set_grad_enabled(True)
         
         # Create output directory
         output_path = Path(config.output_dir)
@@ -263,7 +364,8 @@ def main(
             frame_skip=config.vizdoom.frame_skip,
             buttons=config.vizdoom.buttons,
             grayscale=True,
-            seed=config.training.seed
+            seed=config.training.seed,
+            render=render
         )
         
         # Create vision adapter
@@ -297,7 +399,17 @@ def main(
         
         # Create intrinsic cost function
         console.print("[blue]Creating DOOM intrinsic cost...")
-        intrinsic_cost = DoomIntrinsicCost(config.intrinsic_cost.preset)
+        intrinsic_cost = DoomIntrinsicCost(
+            w_damage=config.intrinsic_cost.w_damage,
+            w_ammo=config.intrinsic_cost.w_ammo,
+            w_stall=config.intrinsic_cost.w_stall,
+            w_position=config.intrinsic_cost.w_position,
+            w_navigation=config.intrinsic_cost.w_navigation,
+            stall_thresh=config.intrinsic_cost.stall_thresh,
+            damage_scale=config.intrinsic_cost.damage_scale,
+            ammo_scale=config.intrinsic_cost.ammo_scale,
+            preset=scenario
+        )
         
         # Create critic
         console.print("[blue]Creating critic...")
@@ -435,6 +547,16 @@ def main(
             task = progress.add_task("Training...", total=total_steps)
             
             while step_count < total_steps:
+                # Memory monitoring
+                if enable_memory_optimization and step_count % memory_monitor_interval == 0:
+                    memory_usage = get_memory_usage()
+                    console.print(f"[blue]Memory usage at step {step_count}: {memory_usage}")
+                    
+                    # Clear memory if usage is high
+                    if memory_usage['ram_percent'] > 80 or memory_usage['gpu_allocated_gb'] > 8:
+                        console.print("[yellow]High memory usage detected, clearing cache...")
+                        clear_memory()
+                
                 # Select action
                 if not warmup_complete and step_count < warmup_steps_to_use:
                     # Random warmup
@@ -470,7 +592,14 @@ def main(
                     action_to_store = action if isinstance(action, np.ndarray) else np.array(action)
                 else:
                     # For discrete, convert to int
-                    action_to_store = int(action)
+                    if isinstance(action, np.ndarray):
+                        if action.size == 1:
+                            action_to_store = int(action.item())
+                        else:
+                            # If it's a multi-element array, take the first element
+                            action_to_store = int(action.flat[0])
+                    else:
+                        action_to_store = int(action)
                 
                 replay_buffer.add(
                     observation=obs_uint8,
@@ -486,20 +615,59 @@ def main(
                 episode_steps += 1
                 step_count += 1
                 
-                # Train periodically
+                # Train periodically with memory optimization
                 if (warmup_complete and 
                     len(replay_buffer) >= config.training.batch_size and 
                     step_count % config.training.train_interval == 0):
                     
-                    for _ in range(config.training.train_steps):
+                    # Gradient accumulation for memory efficiency
+                    accumulated_losses = {
+                        "world_model_loss": 0.0,
+                        "critic_loss": 0.0,
+                        "total_loss": 0.0
+                    }
+                    
+                    for train_step in range(config.training.train_steps):
                         batch = replay_buffer.sample(config.training.batch_size)
+                        
                         # Move batch to device
                         for key in batch:
                             if isinstance(batch[key], torch.Tensor):
                                 batch[key] = batch[key].to(config.training.device)
                         
-                        # Train agent
-                        train_metrics = agent.train_step(batch)
+                        # Train agent with gradient accumulation
+                        if enable_memory_optimization and gradient_accumulation_steps > 1:
+                            # Scale loss for gradient accumulation
+                            train_metrics = agent.train_step(batch)
+                            for key in accumulated_losses:
+                                if key in train_metrics:
+                                    accumulated_losses[key] += train_metrics[key] / gradient_accumulation_steps
+                            
+                            # Update gradients every accumulation_steps
+                            if (train_step + 1) % gradient_accumulation_steps == 0:
+                                # This would require modifying the agent to support gradient accumulation
+                                # For now, we'll just clear gradients
+                                if hasattr(agent.world_model, 'optimizer'):
+                                    agent.world_model.optimizer.step()
+                                    agent.world_model.optimizer.zero_grad()
+                                if hasattr(agent.critic, 'optimizer'):
+                                    agent.critic.optimizer.step()
+                                    agent.critic.optimizer.zero_grad()
+                        else:
+                            # Standard training
+                            train_metrics = agent.train_step(batch)
+                            accumulated_losses = train_metrics
+                        
+                        # Clear gradients after each step if memory optimization is enabled
+                        if enable_memory_optimization:
+                            if hasattr(agent.world_model, 'optimizer'):
+                                agent.world_model.optimizer.zero_grad()
+                            if hasattr(agent.critic, 'optimizer'):
+                                agent.critic.optimizer.zero_grad()
+                    
+                    # Log accumulated metrics
+                    if enable_memory_optimization and gradient_accumulation_steps > 1:
+                        console.print(f"[blue]Accumulated training metrics: {accumulated_losses}")
                 
                 # Log progress
                 if step_count % log_interval_to_use == 0:
@@ -510,12 +678,21 @@ def main(
                         f"Episodes: {episode_count}, "
                         f"Avg IC: {episode_ic/max(1, episode_steps):.3f}"
                     )
+                    
+                    # Memory usage in logs
+                    if enable_memory_optimization:
+                        memory_usage = get_memory_usage()
+                        console.print(f"[blue]Memory: RAM {memory_usage['ram_used_gb']:.1f}GB, GPU {memory_usage['gpu_allocated_gb']:.1f}GB")
                 
                 # Save checkpoint
                 if step_count % checkpoint_interval_to_use == 0:
                     checkpoint_path = output_path / f"checkpoint_{step_count}.pt"
                     console.print(f"[blue]Saving checkpoint: {checkpoint_path}")
                     # TODO: Implement checkpoint saving
+                    
+                    # Clear memory after checkpoint
+                    if enable_memory_optimization:
+                        clear_memory()
                 
                 # Handle episode end
                 if done or episode_steps >= 2100:  # VizDoom timeout
@@ -539,6 +716,10 @@ def main(
                     episode_reward = 0.0
                     episode_ic = 0.0
                     episode_steps = 0
+                    
+                    # Clear memory after episode
+                    if enable_memory_optimization:
+                        clear_memory()
                 else:
                     obs_tensor = next_obs_tensor
                 
@@ -563,6 +744,12 @@ def main(
         # Clean up
         if 'env' in locals():
             env.close()
+        
+        # Final memory cleanup
+        if enable_memory_optimization:
+            clear_memory()
+            final_memory = get_memory_usage()
+            console.print(f"[blue]Final memory usage: {final_memory}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,129 @@
+# Memory-optimized VizDoom training configuration
+# This configuration is designed to minimize memory usage and prevent hanging during training
+
+experiment_name: "vizdoom_memory_optimized"
+output_dir: "outputs/vizdoom_memory_optimized"
+
+# VizDoom environment configuration
+vizdoom:
+  scenario: "basic"  # Use basic scenario for lower memory usage
+  frame_skip: 4
+  resolution: 64  # Reduced from 96 to save memory
+  stack_frames: 4
+  buttons: []  # Use discrete actions for lower memory usage
+
+# Grid configuration (reduced for memory efficiency)
+grid:
+  channels: 32  # Reduced from 64
+  height: 8     # Reduced for 64x64 input
+  width: 8      # Reduced for 64x64 input
+
+# Perception configuration
+perception:
+  modality: "vision"
+  encoder_type: "conv"  # Use conv encoder (more memory efficient than ViT)
+  input_channels: 4
+  input_height: 64
+  input_width: 64
+  patch_size: 3
+  vit_dim: 128  # Reduced if using ViT
+  vit_depth: 4  # Reduced if using ViT
+  vit_heads: 4  # Reduced if using ViT
+  num_heads: 4
+  num_layers: 4
+
+# World model configuration (optimized for memory)
+world_model:
+  ca_steps: 2  # Reduced from 3
+  action_dim: 3  # Discrete actions
+  ema_tau: 0.995
+  multi_binary_actions: false
+  perception_kernel_size: 3
+  update_hidden_dim: 64  # Reduced from default
+  action_embedding_dim: 32  # Reduced from default
+
+# Critic configuration
+critic:
+  gamma: 0.98
+  value_loss_weight: 1.0
+  ic_loss_weight: 0.1
+
+# HDC memory configuration (reduced for memory efficiency)
+hdc:
+  retrieval_top_k: 4  # Reduced from 8
+  hv_dim: 512  # Reduced from default
+
+# Planner configuration (reduced for memory efficiency)
+planner:
+  horizon: 4  # Reduced from 8
+  num_candidates: 64  # Reduced from 128
+
+# Training configuration (memory optimized)
+training:
+  max_steps_per_episode: 1500  # Reduced from 30000
+  world_model_lr: 3e-4
+  critic_lr: 3e-4
+  batch_size: 16  # Reduced from 64
+  train_interval: 20  # Increased from 10 to reduce training frequency
+  train_steps: 2  # Reduced from 5
+  device: "auto"
+  seed: 42
+
+# Intrinsic cost configuration
+intrinsic_cost:
+  cost_type: "doom"
+  preset: "basic"
+  w_damage: 1.0
+  w_ammo: 0.5
+  w_stall: 0.1
+  w_position: 0.1
+  w_navigation: 0.1
+  stall_thresh: 0.1
+  damage_scale: 1.0
+  ammo_scale: 1.0
+
+# Environment configuration
+environment:
+  name: "VizDoom"
+
+# Configurator configuration
+configurator:
+  type: "adaptive"
+  initial_horizon: 4
+  initial_candidates: 64
+
+# Monitoring configuration (disabled for memory efficiency)
+monitors:
+  enabled: false  # Disable monitors to save memory
+  predict_health: false
+  predict_ammo: false
+  predict_enemy: false
+  enemy_heatmap: false
+
+# Skills configuration (disabled for memory efficiency)
+skills:
+  enabled: false  # Disable skills to save memory
+  skill_length: 4
+  max_skills: 10
+  p_use_skill: 0.3
+
+# LLM configuration (disabled for memory efficiency)
+llm:
+  enabled: false  # Disable LLM to save memory
+  provider: "offline_testing"
+  replanning_interval: 50
+  pref_max: 0.3
+  temperature: 0.2
+  model: "gpt-4o-mini"
+  max_retries: 3
+  replay_dir: "llm_replays"
+
+# Memory optimization settings (custom)
+memory_optimization:
+  enabled: true
+  memory_monitor_interval: 500  # Check memory every 500 steps
+  gradient_accumulation_steps: 2  # Use gradient accumulation
+  chunk_size: 8  # Process 8 samples at a time during training
+  clear_memory_interval: 1000  # Clear memory every 1000 steps
+  max_ram_usage_percent: 80  # Clear memory if RAM usage > 80%
+  max_gpu_usage_gb: 6  # Clear memory if GPU usage > 6GB

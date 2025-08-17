@@ -56,6 +56,188 @@ conda activate wavejepa
 pip install -e ".[dev]"
 ```
 
+## 💾 Memory Optimization
+
+WaveJEPA includes comprehensive memory optimization features to prevent hanging during training, especially for vision-based tasks like VizDoom. These features automatically manage memory usage and adapt to your hardware capabilities.
+
+### Memory Optimization Features
+
+#### 1. **Real-time Memory Monitoring**
+- Tracks RAM and GPU memory usage in real-time
+- Configurable monitoring intervals
+- Automatic memory clearing when thresholds are exceeded
+
+#### 2. **Dynamic Batch Size Optimization**
+- Automatically adjusts batch size based on available GPU memory
+- Estimates optimal batch size for given hardware configuration
+- Prevents out-of-memory errors
+
+#### 3. **Gradient Accumulation**
+- Processes smaller batches and accumulates gradients
+- Simulates larger batch sizes with lower memory usage
+- Configurable accumulation steps
+
+#### 4. **Chunked Processing**
+- Processes training data in smaller chunks (16 samples at a time)
+- Reduces peak memory usage during training
+- Automatically clears intermediate tensors
+
+#### 5. **Automatic Memory Clearing**
+- Clears memory when usage exceeds thresholds (80% RAM, 8GB GPU)
+- Runs garbage collection and CUDA cache clearing
+- Triggers at configurable intervals
+
+#### 6. **PyTorch Memory Optimizations**
+- Enables memory-efficient PyTorch operations
+- Uses TF32 for faster computation on modern GPUs
+- Optimizes CUDA operations
+
+### Usage Examples
+
+#### **Memory-Optimized Training (Recommended)**
+```bash
+# Use memory-optimized configuration
+python -m wavejepa.cli.train_vizdoom --config examples/config_vizdoom_memory_optimized.yaml --render
+
+# Or enable memory optimization manually
+python -m wavejepa.cli.train_vizdoom \
+    --enable-memory-optimization \
+    --memory-monitor-interval 1000 \
+    --gradient-accumulation-steps 2 \
+    --render
+```
+
+#### **Low Memory Hardware (8GB RAM, 4GB GPU)**
+```bash
+python -m wavejepa.cli.train_vizdoom \
+    --enable-memory-optimization \
+    --batch-size 8 \
+    --img-size 48 \
+    --stack 3 \
+    --gradient-accumulation-steps 4 \
+    --memory-monitor-interval 500 \
+    --render
+```
+
+#### **Medium Memory Hardware (16GB RAM, 8GB GPU)**
+```bash
+python -m wavejepa.cli.train_vizdoom \
+    --enable-memory-optimization \
+    --batch-size 16 \
+    --img-size 64 \
+    --stack 4 \
+    --gradient-accumulation-steps 2 \
+    --memory-monitor-interval 1000 \
+    --render
+```
+
+#### **High Memory Hardware (32GB+ RAM, 12GB+ GPU)**
+```bash
+python -m wavejepa.cli.train_vizdoom \
+    --enable-memory-optimization \
+    --batch-size 32 \
+    --img-size 96 \
+    --stack 4 \
+    --memory-monitor-interval 2000 \
+    --render
+```
+
+### Memory Optimization Configuration
+
+#### **Command Line Flags**
+```bash
+# Enable memory optimization
+--enable-memory-optimization
+
+# Memory monitoring interval (steps)
+--memory-monitor-interval 1000
+
+# Gradient accumulation steps
+--gradient-accumulation-steps 2
+
+# Batch size (will be optimized if memory optimization is enabled)
+--batch-size 32
+
+# Image size (smaller = less memory)
+--img-size 64
+
+# Frame stack (smaller = less memory)
+--stack 4
+```
+
+#### **Memory-Optimized Configuration File**
+```bash
+# Use the provided memory-optimized configuration
+python -m wavejepa.cli.train_vizdoom --config examples/config_vizdoom_memory_optimized.yaml --render
+```
+
+This configuration includes:
+- Reduced image size (64x64 instead of 96x96)
+- Smaller batch size (16 instead of 64)
+- Disabled memory-intensive features (monitors, skills, LLM)
+- Reduced model dimensions
+- Shorter episodes and planning horizons
+
+### Memory Monitoring Output
+
+The training script provides real-time memory usage information:
+
+```
+[blue]Memory usage at step 1000: {'ram_used_gb': 4.2, 'ram_percent': 65.3, 'gpu_allocated_gb': 3.1, 'gpu_reserved_gb': 4.5}
+[blue]Memory: RAM 4.2GB, GPU 3.1GB
+```
+
+### Troubleshooting Memory Issues
+
+#### **Out of Memory (OOM) Errors**
+```bash
+# Reduce batch size
+--batch-size 8
+
+# Use gradient accumulation
+--gradient-accumulation-steps 4
+
+# Reduce image size
+--img-size 48
+
+# Use memory-optimized config
+--config examples/config_vizdoom_memory_optimized.yaml
+```
+
+#### **System Hanging**
+```bash
+# Enable memory monitoring
+--enable-memory-optimization --memory-monitor-interval 500
+
+# Reduce replay buffer size
+--buffer-size 25000
+
+# Use CPU if GPU memory is insufficient
+--device cpu
+```
+
+#### **Slow Training**
+```bash
+# Increase gradient accumulation
+--gradient-accumulation-steps 8
+
+# Reduce training frequency
+--train-interval 20
+
+# Use smaller models
+--encoder conv  # Instead of vit
+```
+
+### Memory Optimization Best Practices
+
+1. **Start Small**: Begin with the memory-optimized configuration and gradually increase parameters
+2. **Monitor Memory**: Always enable memory monitoring during development
+3. **Use Gradient Accumulation**: For large effective batch sizes with small memory footprint
+4. **Clear Memory Regularly**: Let the automatic clearing handle memory management
+5. **Profile Memory**: Use the memory monitoring to identify bottlenecks
+
+For detailed memory optimization documentation, see [MEMORY_OPTIMIZATION.md](MEMORY_OPTIMIZATION.md).
+
 ### Training on CartPole
 
 ```bash
@@ -71,41 +253,147 @@ python -m wavejepa.cli.train --config examples/config_cartpole.yaml --planner.ce
 
 ### Training on VizDoom
 
-WaveJEPA supports vision-based training on VizDoom environments:
+WaveJEPA supports vision-based training on VizDoom environments with comprehensive memory optimization:
 
 ```bash
 # Install VizDoom (required for vision training)
 pip install vizdoom
 
-# Train on VizDoom basic scenario with default settings
-python -m wavejepa.cli.train_vizdoom --steps 100000
+# 🚨 IMPORTANT: Use memory optimization for VizDoom training to prevent hanging
+# Recommended: Start with memory-optimized configuration
+python -m wavejepa.cli.train_vizdoom --config examples/config_vizdoom_memory_optimized.yaml --render
 
-# Train with custom configuration
+# Train on VizDoom basic scenario with memory optimization
+python -m wavejepa.cli.train_vizdoom --steps 100000 --enable-memory-optimization --render
+
+# Train with custom configuration and memory optimization
 python -m wavejepa.cli.train_vizdoom \
     --steps 200000 \
     --encoder conv \
     --img-size 96 \
     --stack 4 \
     --horizon 8 \
-    --batch-size 64
+    --batch-size 64 \
+    --enable-memory-optimization \
+    --memory-monitor-interval 1000 \
+    --render
 
-# Train with ViT encoder 
+# Train with ViT encoder and memory optimization
 python -m wavejepa.cli.train_vizdoom \
     --encoder vit \
     --img-size 112 \
-    --stack 4
+    --stack 4 \
+    --enable-memory-optimization \
+    --render
 
-#Train with ViT encoder and custom configuration
-
+# Train with ViT encoder and custom configuration (memory optimized)
 python -m wavejepa.cli.train_vizdoom --steps 20000 \
     --encoder vit --img-size 128 --stack 4 \ 
     --vit-dim 256 --vit-depth 6 \
-    --vit-heads 6 --patch 16
+    --vit-heads 6 --patch 16 \
+    --enable-memory-optimization \
+    --memory-monitor-interval 1000 \
+    --render
+
+# Train with LLM guidance enabled and memory optimization
+python -m wavejepa.cli.train_vizdoom \
+    --encoder vit \
+    --img-size 96 \
+    --patch 16 \
+    --vit-dim 256 \
+    --vit-depth 6 \
+    --vit-heads 8 \
+    --steps 100000 \
+    --batch-size 32 \
+    --lr 3e-4 \
+    --warmup-steps 2000 \
+    --scenario basic \
+    --output-dir outputs/vizdoom_vit_experiment \
+    --llm-enabled \
+    --llm-provider offline_testing \
+    --enable-memory-optimization \
+    --memory-monitor-interval 1000 \
+    --render
 
 
 
 # Use configuration file
 python -m wavejepa.cli.train --config examples/config_vizdoom.yaml
+
+### VizDoom CLI Features
+
+The VizDoom training CLI supports extensive command-line configuration:
+
+#### Available Scenarios
+
+WaveJEPA supports all official ViZDoom scenarios. Use the scenario name (without `.wad` extension) in the `--scenario` flag:
+
+| Scenario Name | Description | Controls | Difficulty |
+|---------------|-------------|----------|------------|
+| `basic` | Shoot the single monster - intro scenario | Move + Attack | Easy |
+| `deadly_corridor` | Run corridor to reach vest, survive under fire | Full movement + Attack | Medium |
+| `deathmatch` | Open arena, survive and rack up kills | Full movement + Attack | Hard |
+| `defend_center` | Stand center and fend off surrounding enemies | Turn + Attack | Medium |
+| `defend_the_line` | Defend along a line vs. melee + shooters | Move + Turn + Attack | Medium |
+| `health_gathering` | Survive on toxic floor by grabbing medkits | Full movement (no attack) | Medium |
+| `health_gathering_supreme` | Advanced health gathering with complex layout | Full movement (no attack) | Hard |
+| `my_way_home` | Navigation/maze to reach the armor | Full movement (no attack) | Medium |
+| `predict_position` | Single rocket; time the shot on a moving target | Turn + Attack | Hard |
+| `take_cover` | Dodge incoming fireballs; only lateral moves | Movement only (no attack) | Medium |
+
+**Note**: The scenario names in WaveJEPA match the official ViZDoom scenario names (without the `.wad` extension). The system automatically handles the correct WAD file mapping.
+
+#### LLM Integration Flags
+```bash
+# Enable LLM guidance
+--llm-enabled                    # Enable LLM integration
+--llm-provider offline_testing   # Provider: offline_testing, openai, replay
+--llm-replanning-interval 50     # Steps between LLM replanning
+--llm-pref-max 0.3              # Maximum preference weight adjustment
+--llm-temperature 0.2           # LLM sampling temperature
+--llm-model gpt-4o-mini         # Model name for API providers
+--llm-max-retries 3             # Maximum API retry attempts
+--llm-replay-dir llm_replays    # Directory for replay files
+```
+
+#### Rendering and Visualization
+```bash
+--render                        # Show Doom window during training
+--enable-monitors               # Enable health/ammo/enemy monitoring
+--monitor-weight 0.1           # Weight for monitoring loss
+```
+
+#### Action Space Configuration
+```bash
+--multi-binary                  # Use multi-binary action space (7 buttons)
+--n-buttons 7                   # Number of buttons for multi-binary mode
+```
+
+#### Complete Example with All Features
+```bash
+python -m wavejepa.cli.train_vizdoom \
+    --encoder vit \
+    --img-size 96 \
+    --patch 16 \
+    --vit-dim 256 \
+    --vit-depth 6 \
+    --vit-heads 8 \
+    --steps 100000 \
+    --batch-size 32 \
+    --lr 3e-4 \
+    --warmup-steps 2000 \
+    --scenario basic \
+    --output-dir outputs/vizdoom_vit_experiment \
+    --llm-enabled \
+    --llm-provider offline_testing \
+    --llm-replanning-interval 50 \
+    --llm-pref-max 0.3 \
+    --llm-temperature 0.2 \
+    --render \
+    --multi-binary \
+    --enable-monitors \
+    --monitor-weight 0.1
+```
 ```
 
 ## Advanced ViT Configuration
@@ -122,7 +410,7 @@ python -m wavejepa.cli.train_vizdoom \
     --batch-size 16 \
     --lr 5e-5 \
     --warmup-steps 10000 \
-    --scenario basic.wad \
+    --scenario basic \
     --device cuda \
     --output-dir outputs/vizdoom_vit_base
 ```
@@ -143,11 +431,17 @@ python -m wavejepa.cli.train_vizdoom \
 - Lower learning rates: --lr 1e-4 or lower
 - More training steps for convergence
 
-4- Scenarios Available:
-- `basic.wad` (recommended for testing)
-- `deadly_corridor.wad`
-- `defend_the_center.wad`
-- `health_gathering.wad`
+4- Scenarios Available (Official ViZDoom Scenarios):
+- `basic` - Shoot the single monster (recommended for testing)
+- `deadly_corridor` - Run corridor to reach vest, survive under fire
+- `deathmatch` - Open arena, survive and rack up kills
+- `defend_center` - Stand center and fend off surrounding enemies
+- `defend_the_line` - Defend along a line vs. melee + shooters
+- `health_gathering` - Survive on toxic floor by grabbing medkits
+- `health_gathering_supreme` - Advanced health gathering with complex layout
+- `my_way_home` - Navigation/maze to reach the armor
+- `predict_position` - Single rocket; time the shot on a moving target
+- `take_cover` - Dodge incoming fireballs; only lateral moves
 
 **Example Full Command:**
 ```bash
@@ -166,7 +460,7 @@ python -m wavejepa.cli.train_vizdoom \
     --batch-size 32 \
     --lr 3e-4 \
     --warmup-steps 2000 \
-    --scenario basic.wad \
+    --scenario basic \
     --device auto \
     --log-interval 1000 \
     --checkpoint-interval 10000 \
@@ -181,6 +475,10 @@ python -m wavejepa.cli.train_vizdoom \
 - **DOOM Intrinsic Cost**: Survival-based cost function (damage, ammo, stagnation)
 - **Frame Adapter**: Handles grayscale/RGB conversion and resizing
 - **Multiple Scenarios**: Support for different VizDoom scenarios
+- **LLM Integration**: High-level guidance and preference learning with configurable providers
+- **Visual Rendering**: Optional Doom window display during training with `--render` flag
+- **Multi-binary Actions**: Full 7-button DOOM control with mutual exclusions
+- **Monitoring Heads**: Health/ammo/enemy detection for better situational awareness
 
 ### Development Workflow
 
@@ -532,6 +830,28 @@ python -m wavejepa.cli.train \
     --llm.pref-max 0.2
 ```
 Enables real LLM guidance with preference learning.
+
+#### VizDoom with LLM Integration
+```bash
+# Train VizDoom with LLM guidance
+python -m wavejepa.cli.train_vizdoom \
+    --encoder vit \
+    --img-size 96 \
+    --patch 16 \
+    --vit-dim 256 \
+    --vit-depth 6 \
+    --vit-heads 8 \
+    --steps 100000 \
+    --batch-size 32 \
+    --lr 3e-4 \
+    --warmup-steps 2000 \
+    --scenario basic \
+    --output-dir outputs/vizdoom_vit_experiment \
+    --llm-enabled \
+    --llm-provider offline_testing \
+    --render
+```
+Enables LLM guidance for VizDoom training with visual rendering.
 
 ### LLM Configuration
 

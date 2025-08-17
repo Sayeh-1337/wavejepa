@@ -19,41 +19,68 @@ logger = logging.getLogger(__name__)
 
 
 # Scenario configurations with default button sets and parameters
+# Based on official ViZDoom scenarios: https://vizdoom.farama.org/environments/default/
 SCENARIO_CONFIGS = {
+    # Official ViZDoom scenario names
     "basic": {
-        "wad": "basic.wad",
+        "config": "basic.cfg",
         "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "ATTACK"],
-        "ic_preset": "basic"
+        "ic_preset": "basic",
+        "description": "Shoot the single monster - intro scenario"
     },
     "deadly_corridor": {
-        "wad": "deadly_corridor.wad", 
+        "config": "deadly_corridor.cfg", 
         "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT", "ATTACK"],
-        "ic_preset": "deadly_corridor"
+        "ic_preset": "deadly_corridor",
+        "description": "Run the corridor to reach the vest, survive under fire"
+    },
+    "deathmatch": {
+        "config": "deathmatch.cfg",
+        "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT", "ATTACK"],
+        "ic_preset": "deathmatch",
+        "description": "Open arena, survive and rack up kills"
     },
     "defend_center": {
-        "wad": "defend_center.wad",
+        "config": "defend_the_center.cfg",
         "buttons": ["TURN_LEFT", "TURN_RIGHT", "ATTACK"],
-        "ic_preset": "defend_center"
+        "ic_preset": "defend_center",
+        "description": "Stand center and fend off surrounding enemies"
     },
     "defend_the_line": {
-        "wad": "defend_the_line.wad",
+        "config": "defend_the_line.cfg",
         "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "TURN_LEFT", "TURN_RIGHT", "ATTACK"],
-        "ic_preset": "defend_the_line"
+        "ic_preset": "defend_the_line",
+        "description": "Defend along a line vs. melee + shooters"
     },
     "health_gathering": {
-        "wad": "health_gathering.wad",
+        "config": "health_gathering.cfg",
         "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT"],
-        "ic_preset": "health_gathering"
+        "ic_preset": "health_gathering",
+        "description": "Survive on toxic floor by grabbing medkits"
+    },
+    "health_gathering_supreme": {
+        "config": "health_gathering_supreme.cfg",
+        "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT"],
+        "ic_preset": "health_gathering",
+        "description": "Advanced health gathering with more complex layout"
     },
     "my_way_home": {
-        "wad": "my_way_home.wad",
+        "config": "my_way_home.cfg",
         "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT"],
-        "ic_preset": "my_way_home"
+        "ic_preset": "my_way_home",
+        "description": "Navigation/maze to reach the armor"
+    },
+    "predict_position": {
+        "config": "predict_position.cfg",
+        "buttons": ["TURN_LEFT", "TURN_RIGHT", "ATTACK"],
+        "ic_preset": "predict_position",
+        "description": "Single rocket; time the shot on a moving target"
     },
     "take_cover": {
-        "wad": "take_cover.wad",
+        "config": "take_cover.cfg",
         "buttons": ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD"],
-        "ic_preset": "take_cover"
+        "ic_preset": "take_cover",
+        "description": "Dodge incoming fireballs; only lateral moves"
     }
 }
 
@@ -149,6 +176,7 @@ class VizDoomEnv(gym.Env):
         buttons: Optional[List[str]] = None,
         multi_binary: bool = True,
         seed: Optional[int] = None,
+        render: bool = False,
     ) -> None:
         """Initialize ViZDoom environment.
         
@@ -178,15 +206,16 @@ class VizDoomEnv(gym.Env):
         self.grayscale = grayscale
         self.multi_binary = multi_binary
         self._seed = seed
+        self.render = render
         
         # Get scenario configuration
         if scenario in SCENARIO_CONFIGS:
             config = SCENARIO_CONFIGS[scenario]
-            self.wad_path = wad_path or config["wad"]
+            self.config_path = wad_path or config["config"]
             self.buttons = buttons or config["buttons"]
             self.ic_preset = config["ic_preset"]
         else:
-            self.wad_path = wad_path or f"{scenario}.wad"
+            self.config_path = wad_path or f"{scenario}.cfg"
             self.buttons = buttons or ["MOVE_LEFT", "MOVE_RIGHT", "ATTACK"]
             self.ic_preset = "basic"
         
@@ -270,19 +299,18 @@ class VizDoomEnv(gym.Env):
     def _setup_game(self) -> None:
         """Setup ViZDoom game configuration."""
         # Set configuration file path
-        if os.path.isabs(self.wad_path):
-            config_path = self.wad_path
+        if os.path.isabs(self.config_path):
+            config_path = self.config_path
         else:
             # Try to find in ViZDoom scenarios
             scenarios_path = vzd.scenarios_path
             
             # Handle different file extensions
             possible_paths = [
-                os.path.join(scenarios_path, self.wad_path),
-                os.path.join(scenarios_path, f"{self.wad_path}.cfg"),
-                os.path.join(scenarios_path, f"{self.wad_path}.wad.cfg"),
-                self.wad_path,
-                f"{self.wad_path}.cfg"
+                os.path.join(scenarios_path, self.config_path),
+                os.path.join(scenarios_path, f"{self.config_path}"),
+                self.config_path,
+                f"{self.config_path}"
             ]
             
             config_path = None
@@ -295,7 +323,7 @@ class VizDoomEnv(gym.Env):
                 # Fall back to basic scenario
                 config_path = os.path.join(scenarios_path, "basic.cfg")
                 if not os.path.exists(config_path):
-                    raise FileNotFoundError(f"Could not find ViZDoom scenario file: {self.wad_path}")
+                    raise FileNotFoundError(f"Could not find ViZDoom scenario file: {self.config_path}")
 
         self.game.load_config(config_path)
         
@@ -319,7 +347,7 @@ class VizDoomEnv(gym.Env):
         self.game.add_available_game_variable(vzd.GameVariable.AMMO2)  # Current weapon ammo
         
         # Set other game settings
-        self.game.set_window_visible(False)
+        self.game.set_window_visible(self.render)
         self.game.set_sound_enabled(False)
         
         if self._seed is not None:
