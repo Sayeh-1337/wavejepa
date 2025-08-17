@@ -120,3 +120,14 @@ configurator:
   candidate_adaptation_rate: 0.1
   performance_window: 10
   performance_threshold: 0.1
+
+# LLM configuration
+llm:
+  enabled: false
+  provider: offline_testing
+  replanning_interval: 50
+  pref_max: 0.3
+  temperature: 0.2
+  model: gpt-4o-mini
+  max_retries: 3
+  replay_dir: llm_replays

@@ -1,6 +1,7 @@
 """Type definitions for the WaveJEPA domain."""
 
-from typing import Any, Dict, List, NewType, Protocol, Tuple, Union
+from dataclasses import dataclass
+from typing import Any, Dict, List, NewType, Optional, Protocol, Sequence, Tuple, Union
 
 import torch
 import numpy as np
@@ -80,6 +81,54 @@ class ModelWeights(Protocol):
     
     def state_dict(self) -> Dict[str, Tensor]: ...
     def load_state_dict(self, state_dict: Dict[str, Tensor]) -> None: ...
+
+
+# LLM types (new for LLM integration)
+@dataclass
+class GoalSpec:
+    """Specification of goals and subgoals for LLM guidance."""
+    primary: str
+    subgoals: List[str]
+    horizon: int
+
+@dataclass
+class Constraints:
+    """Planning constraints for LLM guidance."""
+    max_damage: float
+    max_ammo_use: float
+    stall_thresh: float
+
+@dataclass
+class PlanStep:
+    """Single step in an LLM-suggested plan sketch."""
+    t0: int
+    length: int
+    skill: Optional[str]
+    actions_hint: List[int]
+
+@dataclass
+class PlanSketch:
+    """High-level plan sketch from LLM."""
+    steps: List[PlanStep]
+    notes: str
+
+@dataclass
+class PreferenceDelta:
+    """Preference weight adjustment from LLM."""
+    weight: float
+    rationale: str
+
+@dataclass
+class Critique:
+    """Episode critique from LLM."""
+    failure_modes: List[str]
+    suggestions: List[str]
+
+@dataclass
+class Skill:
+    """Skill representation for LLM guidance."""
+    name: str
+    length: int
 
 
 # Configuration protocols

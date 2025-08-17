@@ -12,12 +12,14 @@ import torch.optim as optim
 import numpy as np
 
 from wavejepa.config.schemas import WaveJEPAConfig
-from wavejepa.domain.interfaces import Environment, Encoder
+from wavejepa.domain.interfaces import Environment, Encoder, LLMController
 from wavejepa.domain.types import Observation, Action, LatentGrid
 from wavejepa.application.agent import Agent
 from wavejepa.application.replay import ReplayBuffer
 from wavejepa.application.metrics import MetricsTracker
 from wavejepa.infrastructure.worldmodel.jepa import JEPALoss, EMATargetEncoder
+from wavejepa.infrastructure.llm.factory import ProviderFactory
+from wavejepa.infrastructure.llm.controller import LLMControllerImpl
 
 # Try to import ViT encoder
 try:
@@ -29,6 +31,51 @@ from wavejepa.infrastructure.io.io_utils import save_checkpoint, load_checkpoint
 
 
 logger = logging.getLogger(__name__)
+
+
+def create_llm_controller(config: WaveJEPAConfig) -> Optional[LLMController]:
+    """Create LLM controller if enabled in configuration.
+    
+    Args:
+        config: Full system configuration
+        
+    Returns:
+        LLM controller instance or None if disabled
+    """
+    if not config.llm.enabled:
+        return None
+    
+    try:
+        # Create provider using factory
+        provider_kwargs = {
+            "temperature": config.llm.temperature
+        }
+        
+        # Add provider-specific kwargs
+        if config.llm.provider in ["openai", "openai_api"]:
+            provider_kwargs["model"] = config.llm.model
+            provider_kwargs["max_retries"] = config.llm.max_retries
+        elif config.llm.provider == "replay":
+            provider_kwargs["replay_dir"] = config.llm.replay_dir
+        elif config.llm.provider in ["offline", "offline_testing"]:
+            provider_kwargs["seed"] = config.training.seed
+        
+        provider = ProviderFactory.create(config.llm.provider, **provider_kwargs)
+        
+        # Create controller
+        controller = LLMControllerImpl(
+            provider=provider,
+            pref_max=config.llm.pref_max,
+            temperature=config.llm.temperature
+        )
+        
+        logger.info(f"LLM controller created with provider: {config.llm.provider}")
+        return controller
+        
+    except Exception as e:
+        logger.error(f"Failed to create LLM controller: {e}")
+        logger.info("Continuing without LLM guidance")
+        return None
 
 
 def create_encoder(
@@ -193,6 +240,9 @@ class Trainer:
         # Metrics tracking
         self.metrics = MetricsTracker()
         self.training_step = 0
+        
+        # Create LLM controller if enabled
+        self.llm_controller = create_llm_controller(config)
         
         logger.info("Trainer initialized")
 
@@ -667,6 +717,10 @@ class Trainer:
             episode_stats = self.agent.end_episode(obs)
             episode_time = time.time() - episode_start_time
             
+            # LLM episode critique and preference adjustment
+            if self.llm_controller and self.config.llm.enabled:
+                self._llm_episode_analysis(episode_stats, episode)
+            
             # Aggregate training metrics
             if episode_training_metrics:
                 avg_metrics = {}
@@ -798,3 +852,50 @@ class Trainer:
             "agent_episodes": self.agent.episode_count,
             "agent_total_steps": self.agent.total_steps,
         }
+
+    def _llm_episode_analysis(self, episode_stats: Dict[str, Any], episode: int) -> None:
+        """Perform LLM analysis after episode completion.
+        
+        Args:
+            episode_stats: Episode performance statistics
+            episode: Episode number
+        """
+        try:
+            # Episode critique
+            critique = self.llm_controller.critique_episode(episode_stats)
+            
+            # Log critique
+            if critique.failure_modes:
+                logger.info(f"LLM failure modes: {', '.join(critique.failure_modes[:2])}")
+            if critique.suggestions:
+                logger.info(f"LLM suggestions: {', '.join(critique.suggestions[:2])}")
+            
+            # Preference adjustment (every 10 episodes)
+            if episode % 10 == 0 and episode > 0:
+                # Create transcript from recent episodes
+                transcript = [{"episode": episode, "stats": episode_stats}]
+                metrics = {
+                    "avg_intrinsic_cost": episode_stats.get("average_intrinsic_cost", 0.0),
+                    "episode_steps": episode_stats.get("steps", 0),
+                    "episode_reward": episode_stats.get("episode_reward", 0.0)
+                }
+                
+                pref_delta = self.llm_controller.reweight_preferences(transcript, metrics)
+                
+                # Apply preference weight (store for future use)
+                if hasattr(self, '_llm_preference_weight'):
+                    self._llm_preference_weight += pref_delta.weight
+                else:
+                    self._llm_preference_weight = pref_delta.weight
+                
+                # Clamp to safe range
+                self._llm_preference_weight = max(
+                    -self.config.llm.pref_max, 
+                    min(self.config.llm.pref_max, self._llm_preference_weight)
+                )
+                
+                logger.info(f"LLM preference adjustment: {pref_delta.weight:.3f} -> total: {self._llm_preference_weight:.3f}")
+                logger.info(f"Rationale: {pref_delta.rationale}")
+                
+        except Exception as e:
+            logger.warning(f"LLM episode analysis failed: {e}")

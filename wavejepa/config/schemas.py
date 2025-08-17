@@ -339,6 +339,51 @@ class ConfiguratorConfig(BaseModel):
     )
 
 
+class LLMConfig(BaseModel):
+    """Configuration for LLM integration."""
+    
+    enabled: bool = Field(
+        default=False, description="Enable LLM guidance"
+    )
+    provider: str = Field(
+        default="offline_testing", description="LLM provider name"
+    )
+    replanning_interval: int = Field(
+        default=50, description="Steps between LLM replanning"
+    )
+    pref_max: float = Field(
+        default=0.3, description="Maximum preference weight adjustment"
+    )
+    temperature: float = Field(
+        default=0.2, description="LLM sampling temperature"
+    )
+    
+    # Provider-specific settings
+    model: str = Field(
+        default="gpt-4o-mini", description="Model name for API providers"
+    )
+    max_retries: int = Field(
+        default=3, description="Maximum API retry attempts"
+    )
+    replay_dir: str = Field(
+        default="llm_replays", description="Directory for replay files"
+    )
+    
+    @field_validator("pref_max")
+    @classmethod
+    def validate_pref_max(cls, v: float) -> float:
+        if v < 0.0 or v > 1.0:
+            raise ValueError("pref_max must be between 0.0 and 1.0")
+        return v
+    
+    @field_validator("temperature")
+    @classmethod
+    def validate_temperature(cls, v: float) -> float:
+        if v < 0.0 or v > 2.0:
+            raise ValueError("temperature must be between 0.0 and 2.0")
+        return v
+
+
 class WaveJEPAConfig(BaseModel):
     """Main configuration for WaveJEPA system."""
     
@@ -355,6 +400,7 @@ class WaveJEPAConfig(BaseModel):
     environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     training: TrainingConfig = Field(default_factory=TrainingConfig)
     configurator: ConfiguratorConfig = Field(default_factory=ConfiguratorConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
     
     # Global settings
     experiment_name: str = Field(

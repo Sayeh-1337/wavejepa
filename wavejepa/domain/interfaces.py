@@ -1,7 +1,7 @@
 """Core interfaces and protocols for the WaveJEPA domain."""
 
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Tuple, Protocol
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Protocol
 
 import torch
 
@@ -16,6 +16,13 @@ from wavejepa.domain.types import (
     Tensor,
     TimeStep,
     Value,
+    # LLM types
+    GoalSpec,
+    Constraints,
+    PlanSketch,
+    PreferenceDelta,
+    Critique,
+    Skill,
 )
 
 
@@ -287,4 +294,56 @@ class ModalityAdapter(Protocol):
     @property
     def output_shape(self) -> Tuple[int, ...]:
         """Get output tensor shape."""
+        ...
+
+
+class LLMController(Protocol):
+    """High-level LLM controller for structured guidance."""
+
+    def propose_goals(self, task_hint: str, world_summary: Dict[str, Any]) -> GoalSpec:
+        """Propose goals and subgoals based on task description and world state.
+        
+        Args:
+            task_hint: High-level task description
+            world_summary: Summary of current world state
+            
+        Returns:
+            Goal specification with primary goal, subgoals, and horizon
+        """
+        ...
+
+    def suggest_plan(self, goals: GoalSpec, skills: Sequence[Skill], constraints: Constraints) -> PlanSketch:
+        """Suggest a high-level plan sketch for achieving goals.
+        
+        Args:
+            goals: Goal specification from propose_goals
+            skills: Available skills library
+            constraints: Planning constraints
+            
+        Returns:
+            Plan sketch with timesteps, skills, and action hints
+        """
+        ...
+
+    def reweight_preferences(self, transcript: Sequence[Dict[str, Any]], metrics: Dict[str, Any]) -> PreferenceDelta:
+        """Adjust preference weights based on episode transcripts and metrics.
+        
+        Args:
+            transcript: Sequence of episode data with states, actions, outcomes
+            metrics: Performance metrics and statistics
+            
+        Returns:
+            Preference weight delta with rationale
+        """
+        ...
+
+    def critique_episode(self, episode_summary: Dict[str, Any]) -> Critique:
+        """Provide critique and suggestions for episode performance.
+        
+        Args:
+            episode_summary: Summary of episode performance and outcomes
+            
+        Returns:
+            Critique with failure modes and improvement suggestions
+        """
         ...

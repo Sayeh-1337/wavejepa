@@ -15,13 +15,18 @@ from wavejepa.domain.interfaces import (
     Memory, 
     Planner,
     Environment,
-    Configurator
+    Configurator,
+    LLMController
 )
 from wavejepa.domain.types import (
     Action, 
     LatentGrid, 
     Observation, 
-    IntrinsicCost as ICType
+    IntrinsicCost as ICType,
+    PlanSketch,
+    GoalSpec,
+    Constraints,
+    Skill
 )
 from wavejepa.application.metrics import MetricsTracker
 
@@ -43,6 +48,7 @@ class Agent:
         configurator: Configurator,
         config: WaveJEPAConfig,
         metrics_tracker: Optional[MetricsTracker] = None,
+        llm_controller: Optional[LLMController] = None,
     ) -> None:
         """Initialize agent with all components.
         
@@ -56,6 +62,7 @@ class Agent:
             configurator: Adaptive configurator
             config: Full system configuration
             metrics_tracker: Optional metrics tracker
+            llm_controller: Optional LLM controller for high-level guidance
         """
         self.encoder = encoder
         self.world_model = world_model
@@ -66,18 +73,25 @@ class Agent:
         self.configurator = configurator
         self.config = config
         self.metrics_tracker = metrics_tracker or MetricsTracker()
+        self.llm_controller = llm_controller
         
         # Episode tracking
         self.episode_count = 0
         self.step_count = 0
         self.total_steps = 0
         
+        # LLM-related state
+        self.current_goals: Optional[GoalSpec] = None
+        self.current_plan_hints: Optional[PlanSketch] = None
+        self.steps_since_replan = 0
+        
         # Episode storage for memory
         self.current_episode_latents: List[LatentGrid] = []
         self.current_episode_actions: List[Action] = []
         self.current_episode_costs: List[ICType] = []
         
-        logger.info("Agent initialized with all components")
+        llm_status = "enabled" if llm_controller else "disabled"
+        logger.info(f"Agent initialized with all components, LLM {llm_status}")
 
     def reset_episode(self) -> None:
         """Reset agent state for new episode."""
@@ -85,6 +99,13 @@ class Agent:
         self.current_episode_latents.clear()
         self.current_episode_actions.clear()
         self.current_episode_costs.clear()
+        
+        # Reset LLM state
+        self.steps_since_replan = 0
+        
+        # Generate new goals and plan at episode start if LLM enabled
+        if self.llm_controller and self.config.llm.enabled:
+            self._llm_episode_start()
         
         logger.debug(f"Agent reset for episode {self.episode_count}")
 
@@ -107,6 +128,11 @@ class Agent:
         intrinsic_cost = self.intrinsic_cost.compute(observation)
         self.current_episode_costs.append(intrinsic_cost)
         
+        # Check if we need LLM replanning
+        if (self.llm_controller and self.config.llm.enabled and 
+            self.steps_since_replan >= self.config.llm.replanning_interval):
+            self._llm_replan(latent)
+        
         # Plan action using current latent state
         action = self.planner.propose(latent)
         self.current_episode_actions.append(action)
@@ -114,6 +140,7 @@ class Agent:
         # Update step counters
         self.step_count += 1
         self.total_steps += 1
+        self.steps_since_replan += 1
         
         # Track metrics
         planning_time = time.time() - start_time
@@ -611,3 +638,83 @@ class Agent:
         }
         
         return diagnostics
+
+    def _llm_episode_start(self) -> None:
+        """Handle LLM guidance at episode start."""
+        try:
+            # Create world summary
+            world_summary = {
+                "environment": self.config.environment.name,
+                "action_space_size": getattr(self, '_action_space_size', 2),
+                "episode": self.episode_count,
+                "max_steps": self.config.environment.max_episode_steps
+            }
+            
+            # Propose goals
+            task_hint = f"Complete {self.config.environment.name} task efficiently"
+            self.current_goals = self.llm_controller.propose_goals(task_hint, world_summary)
+            
+            # Create constraints
+            constraints = Constraints(
+                max_damage=100.0,  # Default constraints
+                max_ammo_use=50.0,
+                stall_thresh=0.05
+            )
+            
+            # Create basic skills list
+            skills = [
+                Skill(name="basic_movement", length=5),
+                Skill(name="exploration", length=10),
+                Skill(name="goal_approach", length=8)
+            ]
+            
+            # Generate plan sketch
+            self.current_plan_hints = self.llm_controller.suggest_plan(
+                self.current_goals, skills, constraints
+            )
+            
+            # Apply plan hints to planner if it supports them
+            if hasattr(self.planner, 'set_plan_hints'):
+                self.planner.set_plan_hints(self.current_plan_hints)
+            
+            logger.info(f"LLM goals: {self.current_goals.primary}, horizon: {self.current_goals.horizon}")
+            
+        except Exception as e:
+            logger.warning(f"LLM episode start failed: {e}")
+
+    def _llm_replan(self, current_latent: LatentGrid) -> None:
+        """Handle LLM replanning during episode."""
+        try:
+            if self.current_goals:
+                # Create basic skills and constraints
+                skills = [
+                    Skill(name="basic_movement", length=5),
+                    Skill(name="exploration", length=10)
+                ]
+                constraints = Constraints(max_damage=100.0, max_ammo_use=50.0, stall_thresh=0.05)
+                
+                # Generate new plan hints
+                self.current_plan_hints = self.llm_controller.suggest_plan(
+                    self.current_goals, skills, constraints
+                )
+                
+                # Apply to planner
+                if hasattr(self.planner, 'set_plan_hints'):
+                    self.planner.set_plan_hints(self.current_plan_hints)
+                
+                self.steps_since_replan = 0
+                logger.debug("LLM replanning completed")
+                
+        except Exception as e:
+            logger.warning(f"LLM replanning failed: {e}")
+
+    def set_plan_hints(self, sketch: PlanSketch) -> None:
+        """Set plan hints on the planner (called from agent).
+        
+        Args:
+            sketch: Plan sketch to apply as hints
+        """
+        self.current_plan_hints = sketch
+        if hasattr(self.planner, 'set_plan_hints'):
+            self.planner.set_plan_hints(sketch)
+            logger.debug("Plan hints applied to planner")

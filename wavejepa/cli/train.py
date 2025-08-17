@@ -10,7 +10,7 @@ import rich.logging
 from rich.console import Console
 
 from wavejepa.config.loader import load_config
-from wavejepa.application.training import Trainer
+from wavejepa.application.training import Trainer, create_llm_controller
 from wavejepa.application.agent import Agent
 from wavejepa.application.configurator import create_configurator
 from wavejepa.infrastructure.envs.cartpole import create_environment
@@ -59,6 +59,32 @@ def main(
         "--resume", "-r",
         help="Path to checkpoint to resume from"
     ),
+    # LLM options
+    llm_enabled: Optional[bool] = typer.Option(
+        None,
+        "--llm.enabled/--no-llm.enabled",
+        help="Enable/disable LLM guidance"
+    ),
+    llm_provider: Optional[str] = typer.Option(
+        None,
+        "--llm.provider",
+        help="LLM provider (offline_testing, openai, replay)"
+    ),
+    llm_replanning_interval: Optional[int] = typer.Option(
+        None,
+        "--llm.replanning-interval",
+        help="Steps between LLM replanning"
+    ),
+    llm_pref_max: Optional[float] = typer.Option(
+        None,
+        "--llm.pref-max",
+        help="Maximum preference weight adjustment"
+    ),
+    llm_temperature: Optional[float] = typer.Option(
+        None,
+        "--llm.temperature",
+        help="LLM sampling temperature"
+    ),
 ) -> None:
     """Train WaveJEPA agent."""
     
@@ -69,7 +95,21 @@ def main(
     try:
         # Load configuration
         console.print(f"[blue]Loading configuration from: {config}")
-        wavejepa_config = load_config(config)
+        
+        # Build CLI overrides for LLM configuration
+        cli_overrides = {}
+        if llm_enabled is not None:
+            cli_overrides.setdefault("llm", {})["enabled"] = llm_enabled
+        if llm_provider is not None:
+            cli_overrides.setdefault("llm", {})["provider"] = llm_provider
+        if llm_replanning_interval is not None:
+            cli_overrides.setdefault("llm", {})["replanning_interval"] = llm_replanning_interval
+        if llm_pref_max is not None:
+            cli_overrides.setdefault("llm", {})["pref_max"] = llm_pref_max
+        if llm_temperature is not None:
+            cli_overrides.setdefault("llm", {})["temperature"] = llm_temperature
+        
+        wavejepa_config = load_config(config, cli_args=cli_overrides)
         
         # Create output directory
         output_path = Path(output_dir)
@@ -165,6 +205,14 @@ def main(
             initial_candidates=wavejepa_config.planner.num_candidates
         )
         
+        # Create LLM controller if enabled
+        console.print("[blue]Creating LLM controller...")
+        llm_controller = create_llm_controller(wavejepa_config)
+        if llm_controller:
+            console.print(f"[green]LLM enabled with provider: {wavejepa_config.llm.provider}")
+        else:
+            console.print("[yellow]LLM disabled")
+        
         # Create agent
         console.print("[blue]Creating agent...")
         agent = Agent(
@@ -175,7 +223,8 @@ def main(
             memory=memory,
             planner=planner,
             configurator=configurator,
-            config=wavejepa_config
+            config=wavejepa_config,
+            llm_controller=llm_controller
         )
         
         # Create trainer

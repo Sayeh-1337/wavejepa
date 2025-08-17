@@ -9,6 +9,7 @@ WaveJEPA is a production-grade implementation of a universal agent that combines
 - **HDC (Hyperdimensional Computing)** episodic memory for planning
 - **Model Predictive Control (MPC)** with random shooting and optional CEM
 - **Modality adapters** supporting VECTOR, VISION, AUDIO, and 1D signals
+- **LLM Integration (Factory)** for high-level guidance and preference learning
 
 ## 🏗️ Architecture
 
@@ -34,6 +35,7 @@ Infrastructure Layer (Implementations)
 ├── JEPA Loss & EMA Target  
 ├── Value Critic
 ├── MPC Planner
+├── LLM Providers (Offline/OpenAI/Replay)
 └── Environment Wrappers
 ```
 
@@ -492,6 +494,73 @@ python -m wavejepa.cli.train \
     --training.pref_weight=0.1
 ```
 Demonstrates multiple milestones working together.
+
+## 🤖 LLM Integration (Factory Pattern)
+
+WaveJEPA supports optional LLM integration for high-level guidance and preference learning. The system ships with three providers:
+
+| Provider | Network | Deterministic | Use Case |
+|----------|---------|---------------|----------|
+| **OfflineTestingProvider** | No | Yes | CI, unit tests, reproducible results |
+| **OpenAIProvider** | Yes | No | Real guidance with OpenAI API |
+| **ReplayProvider** | No | Yes | Reproduce integration scenarios |
+
+### Quick Start Examples
+
+#### Default (LLM disabled)
+```bash
+python -m wavejepa.cli.train --config examples/config_cartpole.yaml
+```
+Runs unchanged with no LLM guidance.
+
+#### Offline Testing Provider
+```bash
+python -m wavejepa.cli.train \
+    --llm.enabled true \
+    --llm.provider offline_testing \
+    --llm.replanning-interval 50
+```
+Enables deterministic LLM guidance for testing.
+
+#### OpenAI Provider
+```bash
+export OPENAI_API_KEY="your-api-key"
+python -m wavejepa.cli.train \
+    --llm.enabled true \
+    --llm.provider openai \
+    --llm.temperature 0.3 \
+    --llm.pref-max 0.2
+```
+Enables real LLM guidance with preference learning.
+
+### LLM Configuration
+
+Add to your config YAML:
+```yaml
+llm:
+  enabled: true
+  provider: offline_testing  # or openai, replay
+  replanning_interval: 50
+  pref_max: 0.3
+  temperature: 0.2
+  model: gpt-4o-mini        # for OpenAI provider
+  max_retries: 3
+  replay_dir: llm_replays   # for replay provider
+```
+
+### LLM Features
+
+1. **Goal Setting**: LLM proposes primary goals and subgoals at episode start
+2. **Plan Sketching**: High-level plan hints bias ~25-50% of MPC candidates  
+3. **Preference Learning**: Safe weight adjustments clamped to `pref_max`
+4. **Episode Critique**: Constructive feedback on failure modes and improvements
+
+### Safety Features
+
+- **Preference Clamping**: All weight deltas clamped to `[-pref_max, pref_max]`
+- **Immutable IC Preservation**: LLM cannot override safety intrinsic costs
+- **Conservative Fallbacks**: Safe defaults when LLM fails or validation errors
+- **Network-Free Testing**: Offline provider enables CI without API dependencies
 
 ---
 

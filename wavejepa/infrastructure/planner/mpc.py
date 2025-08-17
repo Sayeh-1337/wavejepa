@@ -10,7 +10,7 @@ import numpy as np
 
 from wavejepa.config.schemas import PlannerConfig
 from wavejepa.domain.interfaces import WorldModel, Critic, Memory, Planner
-from wavejepa.domain.types import Action, ActionSequence, LatentGrid, Value
+from wavejepa.domain.types import Action, ActionSequence, LatentGrid, Value, PlanSketch
 from wavejepa.domain.planning import (
     PlanningResult, CandidateSequence, RandomShootingStrategy, CEMStrategy
 )
@@ -126,7 +126,7 @@ class CEMPlannerMixin:
         return sequences
 
 
-class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
+class MPCPlanner(Planner, CEMPlannerMixin):
     """Model Predictive Control planner with random shooting and optional CEM."""
 
     def __init__(
@@ -172,7 +172,10 @@ class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
             self.cem_strategy = None
         
         # CEM state for new implementation
-        self.cem_state: Optional[CEMState] = None
+        self.cem_state: Optional[Dict[str, Any]] = None
+        
+        # Plan hints from LLM
+        self.plan_hints: Optional[PlanSketch] = None
         
         logger.info(
             f"MPC planner initialized: horizon={config.horizon}, "
@@ -269,9 +272,21 @@ class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
         """Generate candidate action sequences."""
         candidates = []
         
+        # Generate hint-based candidates if available (25-50% of total)
+        hint_ratio = 0.3 if self.plan_hints else 0.0
+        num_hint = int(num_candidates * hint_ratio)
+        
+        if num_hint > 0:
+            hint_candidates = self._generate_hint_candidates(horizon, num_hint)
+            candidates.extend(hint_candidates)
+            logger.debug(f"Generated {len(hint_candidates)} hint-based candidates")
+        
+        # Adjust remaining candidate counts
+        remaining_candidates = num_candidates - len(candidates)
+        
         if self.multi_binary:
             # Multi-binary action generation
-            num_random = int(num_candidates * self.config.random_ratio)
+            num_random = int(remaining_candidates * self.config.random_ratio)
             for _ in range(num_random):
                 # Sample multi-binary sequence
                 sequence = self.action_adapter.sample(1, horizon, self.device)[0]  # (horizon, n_buttons)
@@ -280,7 +295,7 @@ class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
                 candidates.append(sequence)
             
             # HDC-seeded candidates
-            num_hdc = int(num_candidates * self.config.hdc_ratio)
+            num_hdc = int(remaining_candidates * self.config.hdc_ratio)
             if num_hdc > 0 and self.memory.size() > 0:
                 hdc_candidates = self.memory.retrieve(
                     latent, horizon, min(num_hdc, self.memory.size())
@@ -294,14 +309,15 @@ class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
                 candidates.append(sequence)
         else:
             # Discrete action generation (original)
-            num_random = int(num_candidates * self.config.random_ratio)
-            random_candidates = self.random_strategy.generate_candidates(
-                latent, horizon, num_random
-            )
-            candidates.extend(random_candidates)
+            num_random = int(remaining_candidates * self.config.random_ratio)
+            if num_random > 0:
+                random_candidates = self.random_strategy.generate_candidates(
+                    latent, horizon, num_random
+                )
+                candidates.extend(random_candidates)
             
             # HDC-seeded candidates
-            num_hdc = int(num_candidates * self.config.hdc_ratio)
+            num_hdc = int(remaining_candidates * self.config.hdc_ratio)
             if num_hdc > 0 and self.memory.size() > 0:
                 hdc_candidates = self.memory.retrieve(
                     latent, horizon, min(num_hdc, self.memory.size())
@@ -385,11 +401,11 @@ class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
                         scores = np.array([c.value for c in all_candidates])
             
             # Store CEM state
-            self.cem_state = CEMState(
-                probs=probs.tolist(),
-                means=None,
-                elites_idx=[]
-            )
+            self.cem_state = {
+                "probs": probs.tolist(),
+                "means": None,
+                "elites_idx": []
+            }
             
             # Log CEM info
             if len(all_candidates) > 0:
@@ -457,3 +473,77 @@ class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
         total_value += terminal_discount * terminal_value
         
         return total_value
+
+    def set_plan_hints(self, sketch: PlanSketch) -> None:
+        """Set plan hints from LLM for candidate seeding.
+        
+        Args:
+            sketch: Plan sketch with timesteps, skills, and action hints
+        """
+        self.plan_hints = sketch
+        logger.debug(f"Plan hints set: {len(sketch.steps)} steps, notes: {sketch.notes}")
+
+    def _generate_hint_candidates(self, horizon: int, num_hint_candidates: int) -> List[ActionSequence]:
+        """Generate candidates seeded from LLM plan hints.
+        
+        Args:
+            horizon: Planning horizon
+            num_hint_candidates: Number of hint-based candidates to generate
+            
+        Returns:
+            List of action sequences based on plan hints
+        """
+        if not self.plan_hints or not self.plan_hints.steps:
+            return []
+        
+        candidates = []
+        
+        for _ in range(num_hint_candidates):
+            sequence = []
+            
+            for t in range(horizon):
+                # Find which plan step covers this timestep
+                covering_step = None
+                for step in self.plan_hints.steps:
+                    if step.t0 <= t < step.t0 + step.length:
+                        covering_step = step
+                        break
+                
+                if covering_step and covering_step.actions_hint:
+                    # Use action hint with small random jitter
+                    hint_action = random.choice(covering_step.actions_hint)
+                    
+                    # Add small random variation
+                    if self.multi_binary:
+                        # For multi-binary, use hint as base and add noise
+                        action = [0] * self.n_buttons
+                        if hint_action < len(action):
+                            action[hint_action] = 1
+                        # Small chance to activate another button
+                        if random.random() < 0.2:
+                            other_button = random.randint(0, self.n_buttons - 1)
+                            action[other_button] = 1
+                        sequence.append(np.array(action))
+                    else:
+                        # For discrete actions, use hint with small chance of variation
+                        if random.random() < 0.8:  # 80% chance to use hint
+                            action = min(hint_action, self.action_space_size - 1)
+                        else:
+                            action = random.randint(0, self.action_space_size - 1)
+                        sequence.append(action)
+                else:
+                    # No hint for this timestep, use random action
+                    if self.multi_binary:
+                        action = [0] * self.n_buttons
+                        # Activate 1-2 random buttons
+                        n_active = random.randint(1, 2)
+                        active_buttons = random.sample(range(self.n_buttons), n_active)
+                        for btn in active_buttons:
+                            action[btn] = 1
+                        sequence.append(np.array(action))
+                    else:
+                        sequence.append(random.randint(0, self.action_space_size - 1))
+            
+            candidates.append(sequence)
+        
+        return candidates

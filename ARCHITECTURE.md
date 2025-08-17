@@ -9,11 +9,11 @@ WaveJEPA follows Clean Architecture principles with clear separation of concerns
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    Infrastructure Layer                     │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────────────────┐ │
-│  │  Encoders   │ │ World Model │ │    Planner & Critic     │ │
-│  │ Vector/Conv │ │ Neural CA   │ │      MPC + HDC         │ │
-│  │    ViT      │ │    JEPA     │ │                        │ │
-│  └─────────────┘ └─────────────┘ └─────────────────────────┘ │
+│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌─────────┐ │
+│  │  Encoders   │ │ World Model │ │  Planner &  │ │   LLM   │ │
+│  │ Vector/Conv │ │ Neural CA   │ │   Critic    │ │ Factory │ │
+│  │    ViT      │ │    JEPA     │ │  MPC + HDC  │ │Providers│ │
+│  └─────────────┘ └─────────────┘ └─────────────┘ └─────────┘ │
 └─────────────────────────────────────────────────────────────┘
 ┌─────────────────────────────────────────────────────────────┐
 │                    Application Layer                        │
@@ -71,6 +71,32 @@ graph LR
     E --> G[Critic Evaluation]
     F --> H[Select Best Action]
     G --> H
+```
+
+### LLM Integration (M6)
+```mermaid
+graph TB
+    A[Episode Start] --> B[LLM Controller]
+    B --> C[Propose Goals]
+    B --> D[Suggest Plan]
+    C --> E[Goal Specification]
+    D --> F[Plan Sketch]
+    F --> G[Plan Hints]
+    G --> H[MPC Planner]
+    H --> I[Seeded Candidates]
+    
+    J[Episode End] --> K[LLM Controller]
+    K --> L[Critique Episode]
+    K --> M[Reweight Preferences]
+    L --> N[Failure Analysis]
+    M --> O[Safe Preference Δ]
+    O --> P[Clamped to pref_max]
+    
+    Q[Planning Loop] --> R[Replanning Check]
+    R --> S{Steps ≥ Interval?}
+    S -->|Yes| T[New Plan Hints]
+    S -->|No| U[Continue Planning]
+    T --> G
 ```
 
 ## 🧠 Core Algorithms
@@ -223,6 +249,66 @@ def evaluate_sequence(initial_state, actions):
     
     return total_value
 ```
+
+### 6. LLM Integration via Factory Pattern
+
+The LLM system provides structured guidance while maintaining safety:
+
+```python
+class LLMControllerImpl:
+    def __init__(self, provider: LLMProvider, pref_max: float):
+        self.provider = provider
+        self.pref_max = pref_max
+    
+    def propose_goals(self, task_hint: str, world_summary: Dict) -> GoalSpec:
+        """Generate goals and subgoals for episode."""
+        response = self.provider.complete(
+            system=SYSTEM_GOALS,
+            user=f"Task: {task_hint}\nWorld: {world_summary}",
+            schema=GOALS_SCHEMA
+        )
+        return GoalSpec(**response)
+    
+    def reweight_preferences(self, transcript: List[Dict], 
+                           metrics: Dict) -> PreferenceDelta:
+        """Adjust preferences with safety clamping."""
+        response = self.provider.complete(
+            system=SYSTEM_PREFS,
+            user=f"Performance: {metrics}\nHistory: {transcript}",
+            schema=PREFS_SCHEMA
+        )
+        
+        # Safety clamping
+        weight = max(-self.pref_max, min(self.pref_max, response["weight"]))
+        return PreferenceDelta(weight=weight, rationale=response["rationale"])
+```
+
+#### Plan Hint Integration
+
+Plan hints bias candidate generation in MPC:
+
+```python
+def _generate_candidates(self, latent, horizon, num_candidates):
+    candidates = []
+    
+    # 25-50% hint-based candidates if available
+    if self.plan_hints:
+        hint_ratio = 0.3
+        num_hint = int(num_candidates * hint_ratio)
+        hint_candidates = self._generate_hint_candidates(horizon, num_hint)
+        candidates.extend(hint_candidates)
+    
+    # Remaining candidates from random + HDC
+    remaining = num_candidates - len(candidates)
+    return candidates[:num_candidates]
+```
+
+#### Safety Mechanisms
+
+1. **Preference Clamping**: All weight deltas bounded by `[-pref_max, pref_max]`
+2. **Immutable IC Preservation**: LLM cannot override safety intrinsic costs  
+3. **Fallback Behavior**: Safe defaults when provider fails
+4. **Schema Validation**: Structured outputs with JSON schema validation
 
 ## 🎨 Design Patterns
 
