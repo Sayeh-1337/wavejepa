@@ -59,59 +59,193 @@ class SkillLibrary:
     
     def _init_deadly_corridor_skills(self):
         """Initialize pre-defined skills for Deadly Corridor scenario."""
-        # Strafe-burst skill: MOVE_LEFT + short ATTACK bursts, then MOVE_RIGHT
+        # Enhanced strafe-burst skill: MOVE_LEFT + targeted ATTACK bursts, then MOVE_RIGHT
         strafe_burst_actions = []
-        for i in range(12):
+        for i in range(16):
             action = np.zeros(self.n_buttons)
-            if i < 6:
+            if i < 8:
                 action[0] = 1  # MOVE_LEFT
-                if i % 3 == 0:  # Attack every 3rd frame
+                if i % 2 == 0:  # Attack every 2nd frame for better targeting
                     action[6] = 1  # ATTACK
             else:
                 action[1] = 1  # MOVE_RIGHT
+                if i % 2 == 0:  # Attack every 2nd frame
+                    action[6] = 1  # ATTACK
             strafe_burst_actions.append(action)
         
         self.skills.append(Skill(
-            name="strafe-burst",
+            name="enhanced_strafe_burst",
             actions=strafe_burst_actions,
             frequency=1,
-            success_rate=0.7
+            success_rate=0.8
         ))
         
-        # Peek-right skill: small TURN_RIGHT + short burst + neutral
+        # Targeted peek skill: small TURN_RIGHT + precise burst + neutral
         peek_right_actions = []
-        for i in range(8):
+        for i in range(10):
             action = np.zeros(self.n_buttons)
-            if i < 2:
+            if i < 3:
                 action[5] = 1  # TURN_RIGHT
-            elif i < 4:
-                action[6] = 1  # ATTACK
+            elif i < 6:
+                action[6] = 1  # ATTACK (precise burst)
             # Otherwise neutral (no buttons pressed)
             peek_right_actions.append(action)
         
         self.skills.append(Skill(
-            name="peek-right",
+            name="targeted_peek_right",
             actions=peek_right_actions,
+            frequency=1,
+            success_rate=0.7
+        ))
+        
+        # Enhanced cover-fire skill: ATTACK while moving laterally with better timing
+        cover_fire_actions = []
+        for i in range(12):
+            action = np.zeros(self.n_buttons)
+            if i % 3 == 0:
+                action[0] = 1  # MOVE_LEFT
+            elif i % 3 == 1:
+                action[1] = 1  # MOVE_RIGHT
+            # Every 2nd frame attack for better accuracy
+            if i % 2 == 0:
+                action[6] = 1  # ATTACK
+            cover_fire_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="enhanced_cover_fire",
+            actions=cover_fire_actions,
             frequency=1,
             success_rate=0.6
         ))
         
-        # Cover-fire skill: ATTACK while moving laterally
-        cover_fire_actions = []
-        for i in range(10):
+        # Forward advance skill: MOVE_FORWARD with intermittent shooting
+        forward_advance_actions = []
+        for i in range(15):
             action = np.zeros(self.n_buttons)
-            if i % 2 == 0:
+            action[2] = 1  # MOVE_FORWARD
+            if i % 3 == 0:  # Attack every 3rd frame while advancing
+                action[6] = 1  # ATTACK
+            forward_advance_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="forward_advance",
+            actions=forward_advance_actions,
+            frequency=1,
+            success_rate=0.7
+        ))
+        
+        # Lateral dodge skill: Quick left-right movement for evasion
+        lateral_dodge_actions = []
+        for i in range(8):
+            action = np.zeros(self.n_buttons)
+            if i < 4:
                 action[0] = 1  # MOVE_LEFT
             else:
                 action[1] = 1  # MOVE_RIGHT
-            action[6] = 1  # ATTACK
-            cover_fire_actions.append(action)
+            lateral_dodge_actions.append(action)
         
         self.skills.append(Skill(
-            name="cover-fire",
-            actions=cover_fire_actions,
+            name="lateral_dodge",
+            actions=lateral_dodge_actions,
+            frequency=1,
+            success_rate=0.8
+        ))
+        
+        # Precision shooting skill: TURN_LEFT/RIGHT for targeting + ATTACK
+        precision_shooting_actions = []
+        for i in range(10):
+            action = np.zeros(self.n_buttons)
+            if i < 2:
+                action[4] = 1  # TURN_LEFT for targeting
+            elif i < 4:
+                action[5] = 1  # TURN_RIGHT for targeting
+            elif i < 6:
+                action[6] = 1  # ATTACK (precise shots)
+            # Otherwise neutral for aiming
+            precision_shooting_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="precision_shooting",
+            actions=precision_shooting_actions,
+            frequency=1,
+            success_rate=0.6
+        ))
+        
+        # Navigation skill: Forward movement with lateral adjustments
+        navigation_actions = []
+        for i in range(20):
+            action = np.zeros(self.n_buttons)
+            action[2] = 1  # MOVE_FORWARD (primary movement)
+            if i % 4 == 0:
+                action[0] = 1  # MOVE_LEFT (lateral adjustment)
+            elif i % 4 == 2:
+                action[1] = 1  # MOVE_RIGHT (lateral adjustment)
+            navigation_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="efficient_navigation",
+            actions=navigation_actions,
+            frequency=1,
+            success_rate=0.8
+        ))
+        
+        # Combat retreat skill: Backward movement with covering fire
+        combat_retreat_actions = []
+        for i in range(12):
+            action = np.zeros(self.n_buttons)
+            action[3] = 1  # MOVE_BACKWARD
+            if i % 2 == 0:  # Covering fire while retreating
+                action[6] = 1  # ATTACK
+            combat_retreat_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="combat_retreat",
+            actions=combat_retreat_actions,
             frequency=1,
             success_rate=0.5
+        ))
+        
+        # Armor rush skill: Fast forward movement toward armor
+        armor_rush_actions = []
+        for i in range(25):
+            action = np.zeros(self.n_buttons)
+            action[2] = 1  # MOVE_FORWARD (fast movement)
+            if i % 5 == 0:  # Occasional lateral movement for evasion
+                action[0] = 1  # MOVE_LEFT
+            elif i % 5 == 2:
+                action[1] = 1  # MOVE_RIGHT
+            elif i % 3 == 0:  # Minimal shooting to clear path
+                action[6] = 1  # ATTACK
+            armor_rush_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="armor_rush",
+            actions=armor_rush_actions,
+            frequency=1,
+            success_rate=0.6
+        ))
+        
+        # Tactical positioning skill: Complex movement for optimal positioning
+        tactical_positioning_actions = []
+        for i in range(18):
+            action = np.zeros(self.n_buttons)
+            if i < 6:
+                action[2] = 1  # MOVE_FORWARD
+                action[0] = 1  # MOVE_LEFT (diagonal movement)
+            elif i < 12:
+                action[2] = 1  # MOVE_FORWARD
+                action[1] = 1  # MOVE_RIGHT (diagonal movement)
+            else:
+                action[2] = 1  # MOVE_FORWARD (straight advance)
+            if i % 4 == 0:  # Strategic shooting
+                action[6] = 1  # ATTACK
+            tactical_positioning_actions.append(action)
+        
+        self.skills.append(Skill(
+            name="tactical_positioning",
+            actions=tactical_positioning_actions,
+            frequency=1,
+            success_rate=0.7
         ))
     
     def add_skill_from_episode(

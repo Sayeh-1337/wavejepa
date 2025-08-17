@@ -517,11 +517,15 @@ DOOM_IC_PRESETS = {
         "w_navigation": 0.05,
     },
     "deadly_corridor": {
-        "w_damage": 10.0,  # Heavy damage penalty
-        "w_ammo": 0.2,     # Strict ammo conservation
-        "w_stall": 0.02,   # Encourage lateral movement
-        "w_position": 0.3,
-        "w_navigation": 0.1,
+        "w_damage": 8.0,  # Heavy damage penalty for survival
+        "w_ammo": 0.05,   # Lower ammo penalty to encourage shooting
+        "w_stall": 0.01,  # Encourage lateral movement
+        "w_position": 0.2, # Moderate position penalty
+        "w_navigation": 0.3, # Higher navigation reward for progress
+        "w_aim": -0.05,   # Aim bonus for targeted shooting
+        "w_lateral": -0.02, # Lateral movement bonus
+        "w_progress": -0.1, # Forward progress bonus
+        "w_armor": -0.5,   # Armor collection bonus
     },
     "defend_center": {
         "w_damage": 5.0,
@@ -605,9 +609,12 @@ def doom_ic_deadly_corridor(
     w_ammo: float = 0.1,
     w_stall: float = 0.01,
     stall_thresh: float = 0.02,
-    w_aim: float = -0.02
+    w_aim: float = -0.02,
+    w_lateral: float = -0.02,
+    w_progress: float = -0.1,
+    w_armor: float = -0.5
 ) -> float:
-    """Deadly Corridor specific intrinsic cost function.
+    """Enhanced Deadly Corridor specific intrinsic cost function.
     
     Args:
         info: Environment info dict with health, ammo, etc.
@@ -618,6 +625,9 @@ def doom_ic_deadly_corridor(
         w_stall: Weight for stalling penalty
         stall_thresh: Stall threshold
         w_aim: Weight for aim bonus (negative to reward aimed shots)
+        w_lateral: Weight for lateral movement bonus
+        w_progress: Weight for forward progress bonus
+        w_armor: Weight for armor collection bonus
         
     Returns:
         Intrinsic cost value
@@ -641,6 +651,32 @@ def doom_ic_deadly_corridor(
     # Aim bonus (small negative weight to reward aimed shots)
     aim_bonus = torch.sigmoid(torch.tensor(enemy_center_logit)).item()
     cost += w_aim * aim_bonus
+    
+    # Lateral movement bonus (encourage strafing)
+    if 'lateral_movement' in info:
+        lateral_movement = info['lateral_movement']
+        cost += w_lateral * lateral_movement
+    
+    # Forward progress bonus (encourage moving toward armor)
+    if 'forward_progress' in info:
+        forward_progress = info['forward_progress']
+        cost += w_progress * forward_progress
+    
+    # Armor collection bonus (major reward for reaching armor)
+    if 'armor_collected' in info and info['armor_collected']:
+        cost += w_armor  # Large negative cost (positive reward)
+    
+    # Position-based rewards (encourage forward movement)
+    if 'position_x' in info and 'prev_position_x' in info:
+        position_delta = info['position_x'] - info['prev_position_x']
+        if position_delta > 0:  # Moving forward
+            cost += w_progress * position_delta
+    
+    # Health-based adjustments (encourage maintaining health)
+    if 'health' in info:
+        health = info['health']
+        if health < 50:  # Low health penalty
+            cost += w_damage * (50 - health) / 50
     
     return cost
 

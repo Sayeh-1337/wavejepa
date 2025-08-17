@@ -138,8 +138,14 @@ class NeuralCA(nn.Module, WorldModel):
                 if action < self.n_buttons:
                     action_vec[action] = 1.0
                 action_tensor = action_vec.unsqueeze(0)  # (1, n_buttons)
+            elif isinstance(action, torch.Tensor):
+                # Preserve the original tensor's device
+                action_tensor = action
+                if action_tensor.dim() == 1:
+                    action_tensor = action_tensor.unsqueeze(0)  # (1, n_buttons)
             else:
-                action_tensor = torch.tensor(action, device=self.device, dtype=torch.float32)
+                # Convert other types to tensor on the same device as state
+                action_tensor = torch.tensor(action, device=state.device, dtype=torch.float32)
                 if action_tensor.dim() == 1:
                     action_tensor = action_tensor.unsqueeze(0)  # (1, n_buttons)
             

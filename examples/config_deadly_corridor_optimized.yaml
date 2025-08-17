@@ -1,132 +1,154 @@
-# Deadly Corridor Optimized Configuration
-# Specifically designed for better performance in the deadly corridor scenario
+# Deadly Corridor Enhanced Configuration
+# Optimized for targeted shooting, navigation, lateral movement, and armor collection
 
-experiment_name: "deadly_corridor_optimized"
-output_dir: "outputs/deadly_corridor_optimized"
+experiment_name: "deadly_corridor_enhanced"
+output_dir: "outputs/deadly_corridor_enhanced"
 
 # VizDoom environment configuration
 vizdoom:
   scenario: "deadly_corridor"
   frame_skip: 4
-  resolution: 128  # Higher resolution for better enemy detection
+  resolution: 160  # Higher resolution for better enemy detection and targeting
   stack_frames: 4
   buttons: ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT", "ATTACK"]
 
-# Grid configuration (optimized for deadly corridor)
+# Grid configuration (enhanced for deadly corridor)
 grid:
-  channels: 48  # Increased for better representation
-  height: 8
-  width: 8
+  channels: 64  # Increased for better representation
+  height: 10   # Larger grid for better spatial awareness
+  width: 10
 
-# Perception configuration
+# Perception configuration (enhanced for targeting)
 perception:
   modality: "vision"
   encoder_type: "conv"  # More memory efficient than ViT
   input_channels: 4
-  input_height: 128
-  input_width: 128
+  input_height: 160
+  input_width: 160
   patch_size: 3
-  hidden_dims: [64, 128, 256]  # Progressive feature extraction
+  hidden_dims: [64, 128, 256, 512]  # Deeper network for better feature extraction
 
-# World model configuration (optimized for deadly corridor)
+# World model configuration (enhanced for deadly corridor)
 world_model:
-  ca_steps: 3  # Full CA steps for better prediction
+  ca_steps: 4  # More CA steps for better prediction
   action_dim: 8  # Multi-binary actions (7 buttons + 1 for no action)
-  ema_tau: 0.995
+  ema_tau: 0.998  # Higher EMA for stability
   multi_binary_actions: true
   n_buttons: 7  # Number of buttons for multi-binary mode
   perception_kernel_size: 3
-  update_hidden_dim: 128
-  action_embedding_dim: 64
+  update_hidden_dim: 256  # Larger hidden dimension
+  action_embedding_dim: 128  # Larger action embedding
 
-# Critic configuration (optimized for deadly corridor)
+# Critic configuration (enhanced for deadly corridor)
 critic:
-  gamma: 0.99  # Higher discount for long-term planning
+  gamma: 0.995  # Higher discount for long-term planning
   value_loss_weight: 1.0
-  ic_loss_weight: 0.2  # Increased intrinsic cost weight
+  ic_loss_weight: 0.3  # Increased intrinsic cost weight for better guidance
 
-# HDC memory configuration (optimized for deadly corridor)
+# HDC memory configuration (enhanced for deadly corridor)
 hdc:
-  retrieval_top_k: 6  # More memory retrieval for complex scenarios
-  hv_dim: 1024
-  max_episodes: 500
-  cleanup_interval: 50
+  retrieval_top_k: 8  # More memory retrieval for complex scenarios
+  hv_dim: 2048  # Larger hypervector dimension
+  max_episodes: 1000  # More episodes for better memory
+  cleanup_interval: 100
 
-# Planner configuration (optimized for deadly corridor)
+# Planner configuration (enhanced for deadly corridor)
 planner:
-  horizon: 20  # Longer horizon for corridor navigation
-  num_candidates: 256  # More candidates for better planning
+  horizon: 25  # Longer horizon for corridor navigation and armor collection
+  num_candidates: 512  # More candidates for better planning
   strategy: "random"
-  random_ratio: 0.6
-  hdc_ratio: 0.4
+  random_ratio: 0.4  # Reduced random ratio for more focused planning
+  hdc_ratio: 0.6  # Increased HDC ratio for better memory usage
   use_cem: true  # Enable CEM for multi-binary actions
-  cem_elite_frac: 0.2
-  cem_iters: 2
+  cem_elite_frac: 0.15  # Smaller elite fraction for better optimization
+  cem_iters: 4  # More CEM iterations
 
-# Training configuration (optimized for deadly corridor)
+# Training configuration (enhanced for deadly corridor)
 training:
-  max_steps_per_episode: 2000  # Longer episodes for corridor completion
-  world_model_lr: 2e-4  # Slightly lower learning rate for stability
-  critic_lr: 2e-4
-  batch_size: 24  # Larger batch for better gradients
-  train_interval: 15  # More frequent training
-  train_steps: 3  # More training steps per interval
+  max_steps_per_episode: 3000  # Longer episodes for corridor completion
+  world_model_lr: 1e-4  # Lower learning rate for stability
+  critic_lr: 1e-4
+  batch_size: 32  # Larger batch for better gradients
+  train_interval: 10  # More frequent training
+  train_steps: 5  # More training steps per interval
   device: "auto"
   seed: 42
-  warmup_episodes: 20  # More warmup for complex scenario
+  warmup_episodes: 50  # More warmup for complex scenario
 
-# Intrinsic cost configuration (optimized for deadly corridor)
+# Intrinsic cost configuration (enhanced for deadly corridor)
 intrinsic_cost:
   cost_type: "doom"
   preset: "deadly_corridor"
-  w_damage: 2.0  # Higher damage penalty
-  w_ammo: 0.3  # Moderate ammo penalty
-  w_stall: 0.05  # Lower stall penalty for movement
-  w_position: 0.2  # Position penalty for navigation
-  w_navigation: 0.3  # Higher navigation reward
-  stall_thresh: 0.05
-  damage_scale: 0.5
-  ammo_scale: 0.2
+  w_damage: 5.0  # Higher damage penalty for survival
+  w_ammo: 0.1  # Lower ammo penalty to encourage shooting
+  w_stall: 0.02  # Lower stall penalty for movement
+  w_position: 0.1  # Lower position penalty for navigation
+  w_navigation: 0.5  # Higher navigation reward for progress
+  w_aim: -0.1  # Aim bonus for targeted shooting
+  stall_thresh: 0.03  # Lower stall threshold
+  damage_scale: 0.3  # Lower damage scale
+  ammo_scale: 0.1  # Lower ammo scale
 
 # Environment configuration
 environment:
   name: "VizDoom"
 
-# Configurator configuration
+# Configurator configuration (enhanced)
 configurator:
   type: "adaptive"
-  initial_horizon: 10
-  initial_candidates: 128
+  initial_horizon: 15
+  initial_candidates: 256
 
-# Monitoring configuration (enabled for deadly corridor)
+# Monitoring configuration (enhanced for deadly corridor)
 monitors:
   enabled: true  # Enable monitors for better situational awareness
   predict_health: true
   predict_ammo: true
   predict_enemy: true
-  hidden_dim: 64
+  predict_armor: true  # New: predict armor location
+  enemy_heatmap: true  # Enable enemy heatmap
+  heatmap_resolution: 64  # Higher resolution heatmap
+  hidden_dim: 128  # Larger hidden dimension
 
-# Skills configuration (enabled for deadly corridor)
+# Skills configuration (enhanced for deadly corridor)
 skills:
-  enabled: true  # Enable skills for complex navigation
-  skill_length: 6
-  max_skills: 30
-  p_use_skill: 0.4
+  enabled: true  # Enable skills for complex navigation and combat
+  skill_length: 8  # Longer skills for complex maneuvers
+  max_skills: 50  # More skills for variety
+  p_use_skill: 0.6  # Higher skill usage probability
 
-# LLM configuration (enabled for deadly corridor)
+# LLM configuration (enhanced for deadly corridor)
 llm:
   enabled: true
   provider: "offline_testing"
-  replanning_interval: 30  # More frequent replanning
-  pref_max: 0.2
-  temperature: 0.1  # Lower temperature for more focused guidance
+  replanning_interval: 25  # More frequent replanning
+  pref_max: 0.2  # Lower preference max for more focused guidance
+  temperature: 0.05  # Lower temperature for more focused guidance
+  system_prompt: "You are a tactical AI helping an agent navigate a deadly corridor. Focus on: 1) Eliminating enemies with targeted shooting, 2) Using lateral movement to avoid fire, 3) Navigating efficiently toward the armor at the end, 4) Maintaining situational awareness and health."
 
-# Memory optimization settings
+# Memory optimization settings (enhanced)
 memory_optimization:
   enabled: true
-  memory_monitor_interval: 500
-  gradient_accumulation_steps: 1
-  chunk_size: 12
-  clear_memory_interval: 1000
-  max_ram_usage_percent: 75
-  max_gpu_usage_gb: 6
+  memory_monitor_interval: 300
+  gradient_accumulation_steps: 2  # Increased for stability
+  chunk_size: 16  # Larger chunk size
+  clear_memory_interval: 1500
+  max_ram_usage_percent: 80
+  max_gpu_usage_gb: 8
+
+# Enhanced combat settings
+combat:
+  enabled: true
+  aim_threshold: 0.7  # Higher threshold for shooting
+  burst_length: 3  # Short bursts for accuracy
+  strafe_pattern: "alternating"  # Alternating left-right movement
+  cover_usage: true  # Use cover when available
+  target_priority: "closest"  # Target closest enemies first
+
+# Navigation settings
+navigation:
+  enabled: true
+  goal_weight: 2.0  # Higher weight for armor collection goal
+  progress_reward: 0.1  # Reward for forward progress
+  lateral_movement_weight: 0.3  # Encourage lateral movement
+  backtracking_penalty: 0.5  # Penalize backtracking

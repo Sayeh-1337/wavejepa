@@ -24,6 +24,73 @@ Analyze episode summaries to identify failure modes and suggest improvements.
 Focus on actionable insights and avoid being overly critical.
 Highlight both problems and successful behaviors."""
 
+# Scenario-specific system prompts
+SYSTEM_DEADLY_CORRIDOR = """You are a tactical AI helping an agent navigate a deadly corridor in DOOM.
+Your primary objectives are:
+1. ELIMINATE ENEMIES: Use targeted shooting to eliminate threats efficiently
+2. LATERAL MOVEMENT: Use strafing and lateral movement to avoid enemy fire
+3. NAVIGATION: Progress efficiently through the corridor toward the armor
+4. SURVIVAL: Maintain health and situational awareness
+5. ARMOR COLLECTION: Reach and collect the armor at the end of the corridor
+
+Key tactics:
+- Use short, precise bursts when shooting at enemies
+- Alternate between left and right movement to avoid being hit
+- Prioritize forward progress while maintaining combat effectiveness
+- Use cover and positioning to minimize damage taken
+- Focus on the ultimate goal of reaching the armor
+
+Provide specific, actionable guidance for each phase of the mission."""
+
+SYSTEM_DEADLY_CORRIDOR_GOALS = """You are an AI assistant setting goals for the deadly corridor scenario.
+Focus on these key objectives:
+1. Primary Goal: Navigate the corridor and collect the armor at the end
+2. Combat Goal: Eliminate enemies with targeted shooting
+3. Movement Goal: Use lateral movement to avoid damage
+4. Survival Goal: Maintain health throughout the mission
+5. Efficiency Goal: Complete the mission quickly and effectively
+
+Set realistic subgoals that break down the corridor into manageable segments.
+Consider the balance between combat effectiveness and forward progress."""
+
+SYSTEM_DEADLY_CORRIDOR_PLAN = """You are an AI planner for the deadly corridor scenario.
+Create plans that incorporate:
+1. Combat phases: Engage enemies with targeted shooting
+2. Movement phases: Use lateral movement for evasion
+3. Navigation phases: Progress toward the armor
+4. Tactical positioning: Use cover and optimal angles
+
+Available skills include:
+- enhanced_strafe_burst: Lateral movement with shooting
+- targeted_peek_right: Precise targeting and shooting
+- enhanced_cover_fire: Shooting while moving laterally
+- forward_advance: Forward movement with intermittent shooting
+- lateral_dodge: Quick evasion maneuvers
+- precision_shooting: Accurate targeting and firing
+- efficient_navigation: Forward movement with lateral adjustments
+- combat_retreat: Backward movement with covering fire
+- armor_rush: Fast movement toward armor
+- tactical_positioning: Complex movement for optimal positioning
+
+Prioritize skills that combine movement and combat effectiveness."""
+
+SYSTEM_DEADLY_CORRIDOR_CRITIQUE = """You are an AI coach analyzing deadly corridor performance.
+Focus on these key areas:
+1. Combat Effectiveness: How well did the agent eliminate enemies?
+2. Movement Quality: Did the agent use lateral movement effectively?
+3. Navigation Efficiency: Did the agent progress toward the armor?
+4. Survival Skills: Did the agent maintain health and avoid damage?
+5. Goal Achievement: Did the agent reach and collect the armor?
+
+Provide specific feedback on:
+- Shooting accuracy and timing
+- Movement patterns and evasion
+- Navigation strategy and progress
+- Health management and survival
+- Overall mission completion
+
+Suggest improvements for better performance in future attempts."""
+
 
 # JSON schemas for structured outputs
 GOALS_SCHEMA: Dict[str, Any] = {

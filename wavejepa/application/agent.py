@@ -339,8 +339,8 @@ class Agent:
                 # Handle action based on whether it's multi-binary or discrete
                 action = chunk_actions[j]
                 if action.dim() > 0 and action.numel() > 1:
-                    # Multi-binary action - pass the tensor directly
-                    action_to_use = action.cpu().numpy()
+                    # Multi-binary action - keep on same device as latent
+                    action_to_use = action  # Keep as tensor on same device
                 else:
                     # Discrete action - convert to scalar
                     action_to_use = action.item()
@@ -478,9 +478,9 @@ class Agent:
         next_latents = torch.cat(next_latents, dim=0)  # (B, C, h, w)
         
         device = intrinsic_costs.device
-        current_values = torch.tensor(current_values, device=device)
-        next_values = torch.tensor(next_values, device=device) 
-        predicted_costs = torch.tensor(predicted_costs, device=device)
+        current_values = torch.tensor(current_values, device=device, dtype=torch.float32)
+        next_values = torch.tensor(next_values, device=device, dtype=torch.float32) 
+        predicted_costs = torch.tensor(predicted_costs, device=device, dtype=torch.float32)
         
         # TD targets
         gamma = self.config.critic.gamma
