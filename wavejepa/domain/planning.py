@@ -1,10 +1,19 @@
 """Planning domain types and utilities."""
 
 from dataclasses import dataclass
-from typing import List, Tuple, Dict, Any, Optional
+from typing import List, Tuple, Dict, Any, Optional, Protocol, TypedDict
 from abc import ABC, abstractmethod
+import numpy as np
 
 from wavejepa.domain.types import Action, ActionSequence, Value, LatentGrid
+
+
+class CEMState(TypedDict):
+    """State for Cross-Entropy Method planning."""
+    
+    probs: Optional[List[List[float]]]  # per-step categorical (discrete)
+    means: Optional[np.ndarray]        # for continuous, if later
+    elites_idx: List[int]              # indices of elite candidates
 
 
 @dataclass

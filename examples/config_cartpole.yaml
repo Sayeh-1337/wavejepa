@@ -25,6 +25,9 @@ world_model:
   action_embedding_dim: 32
   ema_tau: 0.99
   prediction_steps: [1, 2, 4]
+  
+  # M2: Ensemble configuration
+  ensemble: 1                # Number of CA models (1 = single model, >1 = ensemble)
 
 # Critic configuration
 critic:
@@ -88,6 +91,15 @@ training:
   train_steps: 10
   replay_buffer_size: 10000
   min_replay_size: 1000
+  
+  # M3: Multi-scale and multi-delta JEPA
+  multi_scale: false         # Enable multi-scale latent fields
+  jepa_deltas: [1, 2, 4, 8]  # JEPA prediction deltas
+  
+  # M5: Preference learning
+  pref_weight: 0.0           # Preference cost weight (0 = disabled)
+  ic_margin_frac: 0.1        # Safety margin for IC preservation
+  
   checkpoint_interval: 100
   checkpoint_dir: "checkpoints"
   log_interval: 10

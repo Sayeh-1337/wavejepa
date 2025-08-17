@@ -198,11 +198,35 @@ class Trainer:
 
     def _setup_training_components(self) -> None:
         """Setup training-specific components."""
-        # JEPA loss for world model training
-        self.jepa_loss = JEPALoss(
-            prediction_steps=self.config.world_model.prediction_steps,
-            device=self.device
-        )
+        # Check if multi-scale training is enabled
+        self.use_multiscale = getattr(self.config.training, 'multi_scale', False)
+        
+        if self.use_multiscale:
+            # Multi-scale JEPA loss
+            deltas = getattr(self.config.training, 'jepa_deltas', [1, 2, 4, 8])
+            self.jepa_loss = MultiScaleJEPALoss(
+                prediction_deltas=deltas,
+                device=self.device
+            )
+            logger.info(f"Using multi-scale JEPA with deltas: {deltas}")
+            
+            # Check if world model supports multi-scale
+            if not hasattr(self.agent.world_model, 'predict_multiscale'):
+                logger.warning(
+                    "Multi-scale training enabled but world model doesn't support it. "
+                    "Falling back to standard JEPA loss."
+                )
+                self.use_multiscale = False
+                self.jepa_loss = JEPALoss(
+                    prediction_steps=self.config.world_model.prediction_steps,
+                    device=self.device
+                )
+        else:
+            # Standard JEPA loss
+            self.jepa_loss = JEPALoss(
+                prediction_steps=self.config.world_model.prediction_steps,
+                device=self.device
+            )
         
         # EMA target encoder for JEPA
         self.ema_target = EMATargetEncoder(
@@ -210,6 +234,14 @@ class Trainer:
             tau=self.config.world_model.ema_tau,
             device=self.device
         )
+        
+        # Multi-scale projector for EMA target if needed
+        if self.use_multiscale and hasattr(self.agent.world_model, 'projector'):
+            import copy
+            self.ema_projector = copy.deepcopy(self.agent.world_model.projector)
+            # Freeze projector parameters for target
+            for param in self.ema_projector.parameters():
+                param.requires_grad = False
         
         # Loss functions
         self.mse_loss = nn.MSELoss()
@@ -314,21 +346,49 @@ class Trainer:
         latents = [self.agent.encoder.encode(obs) for obs in observations]
         target_latents = [self.ema_target.encode(obs) for obs in next_observations]
         
+        # Check if world model is ensemble
+        is_ensemble = hasattr(self.agent.world_model, 'get_model_count')
+        
         # Predict next latents using world model
         predicted_latents = []
+        ensemble_loss = 0.0
+        
         for latent, action in zip(latents, actions):
             # For each prediction step in JEPA
             pred_steps = {}
             for step in self.config.world_model.prediction_steps:
-                pred = self.agent.world_model.predict(latent, action, steps=step)
-                pred_steps[step] = pred
+                if is_ensemble:
+                    # For ensemble, train each model separately and average loss
+                    individual_preds = self.agent.world_model.get_individual_predictions(
+                        latent, action, steps=step
+                    )
+                    # Use ensemble mean for main prediction
+                    pred = self.agent.world_model.predict(latent, action, steps=step)
+                    pred_steps[step] = pred
+                    
+                    # Additional ensemble loss (average across individual models)
+                    target_latent = target_latents[0]  # Use first target for consistency
+                    for individual_pred in individual_preds:
+                        ensemble_loss += self.jepa_loss._cosine_loss(individual_pred, target_latent)
+                    ensemble_loss /= len(individual_preds)
+                else:
+                    pred = self.agent.world_model.predict(latent, action, steps=step)
+                    pred_steps[step] = pred
             predicted_latents.append(pred_steps)
         
-        # Compute JEPA loss
-        loss = self.jepa_loss.compute_loss(predicted_latents, target_latents)
+        # Compute main JEPA loss
+        main_loss = self.jepa_loss.compute_loss(predicted_latents, target_latents)
+        
+        # Total loss includes ensemble regularization if applicable
+        if is_ensemble:
+            ensemble_loss /= len(latents)  # Average over batch
+            total_loss = main_loss + 0.1 * ensemble_loss  # Small weight for ensemble loss
+        else:
+            total_loss = main_loss
+            ensemble_loss = 0.0
         
         # Backward pass
-        loss.backward()
+        total_loss.backward()
         
         # Gradient clipping and optimizer steps
         if self.vit_optimizer is not None:
@@ -353,7 +413,28 @@ class Trainer:
         # Update EMA target encoder
         self.ema_target.update()
         
-        return {"world_model_loss": loss.item()}
+        # Update EMA projector if multi-scale
+        if self.use_multiscale and hasattr(self, 'ema_projector'):
+            with torch.no_grad():
+                tau = self.config.world_model.ema_tau
+                for target_param, source_param in zip(
+                    self.ema_projector.parameters(),
+                    self.agent.world_model.projector.parameters()
+                ):
+                    target_param.data.mul_(tau).add_(
+                        source_param.data, alpha=1.0 - tau
+                    )
+        
+        metrics = {"world_model_loss": main_loss.item()}
+        if is_ensemble:
+            metrics["ensemble_loss"] = ensemble_loss.item()
+            metrics["total_world_model_loss"] = total_loss.item()
+            metrics["ensemble_size"] = self.agent.world_model.get_model_count()
+        if self.use_multiscale:
+            metrics["multiscale_enabled"] = True
+            metrics["jepa_deltas"] = getattr(self.config.training, 'jepa_deltas', [1, 2, 4, 8])
+        
+        return metrics
 
     def step_critic(
         self,

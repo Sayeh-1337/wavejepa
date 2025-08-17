@@ -82,6 +82,9 @@ class WorldModelConfig(BaseModel):
         default=32, description="Action embedding dimension"
     )
     
+    # Ensemble configuration (M2)
+    ensemble: int = Field(default=1, description="Number of CA models in ensemble")
+    
     # Training
     ema_tau: float = Field(
         default=0.99, description="EMA update rate for target encoder"
@@ -205,6 +208,16 @@ class TrainingConfig(BaseModel):
     min_replay_size: int = Field(
         default=1000, description="Minimum replay size before training"
     )
+    
+    # Multi-scale and multi-delta JEPA (M3)
+    multi_scale: bool = Field(default=False, description="Enable multi-scale latent fields")
+    jepa_deltas: List[int] = Field(
+        default_factory=lambda: [1, 2, 4, 8], description="JEPA prediction deltas"
+    )
+    
+    # Preference learning (M5)
+    pref_weight: float = Field(default=0.0, description="Preference cost weight")
+    ic_margin_frac: float = Field(default=0.1, description="IC margin fraction for safety")
     
     # Checkpointing
     checkpoint_interval: int = Field(

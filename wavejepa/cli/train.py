@@ -16,6 +16,7 @@ from wavejepa.application.configurator import create_configurator
 from wavejepa.infrastructure.envs.cartpole import create_environment
 from wavejepa.infrastructure.perception.vector_encoder import create_vector_encoder
 from wavejepa.infrastructure.worldmodel.neural_ca import NeuralCA
+from wavejepa.infrastructure.worldmodel.ensemble_ca import EnsembleCA, create_neural_ca_factory
 from wavejepa.infrastructure.critic.critic import ValueCritic
 from wavejepa.infrastructure.planner.mpc import MPCPlanner
 from wavejepa.domain.hdc import HDCMemory
@@ -88,11 +89,30 @@ def main(
         
         # Create world model
         console.print("[blue]Creating world model...")
-        world_model = NeuralCA(
-            wavejepa_config.world_model,
-            wavejepa_config.grid,
-            wavejepa_config.training.device
-        )
+        if wavejepa_config.world_model.ensemble > 1:
+            # Create ensemble world model
+            console.print(f"[green]Using ensemble with {wavejepa_config.world_model.ensemble} models")
+            ca_factory = create_neural_ca_factory(
+                wavejepa_config.world_model,
+                wavejepa_config.grid,
+                wavejepa_config.training.device,
+                multi_binary=False,
+                n_buttons=7
+            )
+            world_model = EnsembleCA(
+                base_factory=ca_factory,
+                n_models=wavejepa_config.world_model.ensemble,
+                device=wavejepa_config.training.device,
+                multi_binary=False,
+                n_buttons=7
+            )
+        else:
+            # Create single world model
+            world_model = NeuralCA(
+                wavejepa_config.world_model,
+                wavejepa_config.grid,
+                wavejepa_config.training.device
+            )
         
         # Create intrinsic cost function
         console.print("[blue]Creating intrinsic cost function...")

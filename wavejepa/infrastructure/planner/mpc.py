@@ -74,7 +74,59 @@ class MultiActionSpaceAdapter:
 logger = logging.getLogger(__name__)
 
 
-class MPCPlanner(Planner):
+class CEMPlannerMixin:
+    """CEM planner mixin with HDC-seeded refinement."""
+    
+    def cem_refit_discrete(
+        self, 
+        sequences: np.ndarray, 
+        scores: np.ndarray, 
+        elite_frac: float
+    ) -> np.ndarray:
+        """Refit CEM distribution for discrete actions."""
+        n_seqs, horizon = sequences.shape
+        n_elites = max(1, int(n_seqs * elite_frac))
+        
+        # Select elite sequences (highest scores)
+        elite_idx = np.argsort(scores)[-n_elites:]
+        elite_sequences = sequences[elite_idx]
+        
+        # Refit categorical distribution per timestep
+        new_probs = np.zeros((horizon, self.action_space_size))
+        
+        for t in range(horizon):
+            # Count actions at timestep t
+            actions_t = elite_sequences[:, t]
+            for action in actions_t:
+                new_probs[t, action] += 1.0
+            
+            # Normalize to probabilities
+            new_probs[t] /= n_elites
+            
+            # Add small epsilon for exploration
+            new_probs[t] = (new_probs[t] + 0.01) / (1.0 + 0.01 * self.action_space_size)
+        
+        return new_probs
+    
+    def cem_sample_discrete(
+        self, 
+        probs: np.ndarray, 
+        n_samples: int, 
+        horizon: int
+    ) -> np.ndarray:
+        """Sample from CEM categorical distribution."""
+        sequences = np.zeros((n_samples, horizon), dtype=int)
+        
+        for i in range(n_samples):
+            for t in range(horizon):
+                sequences[i, t] = np.random.choice(
+                    self.action_space_size, p=probs[t]
+                )
+        
+        return sequences
+
+
+class MPCPlanner(Planner, CEMPlannerMixin, SkillPlannerMixin):
     """Model Predictive Control planner with random shooting and optional CEM."""
 
     def __init__(
@@ -88,6 +140,7 @@ class MPCPlanner(Planner):
         seed: Optional[int] = None,
         multi_binary: bool = False,
         n_buttons: int = 7,
+        skill_library = None,
     ) -> None:
         """Initialize MPC planner."""
         self.world_model = world_model
@@ -98,6 +151,7 @@ class MPCPlanner(Planner):
         self.device = device
         self.multi_binary = multi_binary
         self.n_buttons = n_buttons
+        self.skill_library = skill_library
         
         # Set random seed
         if seed is not None:
@@ -112,15 +166,18 @@ class MPCPlanner(Planner):
         
         # Planning strategies
         self.random_strategy = RandomShootingStrategy(action_space_size, seed)
-        if config.cem_enabled:
+        if config.cem_enabled or config.use_cem:
             self.cem_strategy = CEMStrategy(action_space_size, seed=seed)
         else:
             self.cem_strategy = None
         
+        # CEM state for new implementation
+        self.cem_state: Optional[CEMState] = None
+        
         logger.info(
             f"MPC planner initialized: horizon={config.horizon}, "
-            f"candidates={config.num_candidates}, cem={config.cem_enabled}, "
-            f"multi_binary={multi_binary}"
+            f"candidates={config.num_candidates}, cem={config.cem_enabled or config.use_cem}, "
+            f"cem_new={config.use_cem}, multi_binary={multi_binary}"
         )
 
     def propose(self, latent: LatentGrid) -> Action:
@@ -151,8 +208,14 @@ class MPCPlanner(Planner):
                 metadata={}
             ))
         
-        # Optional CEM refinement
-        if self.cem_strategy is not None and self.config.num_iterations > 1:
+        # CEM refinement (new implementation)
+        if self.config.use_cem and self.config.cem_iters > 0:
+            evaluated_candidates = self._cem_refinement(
+                latent, horizon, evaluated_candidates, num_candidates
+            )
+        
+        # Optional CEM refinement (legacy)
+        elif self.cem_strategy is not None and self.config.num_iterations > 1:
             for iteration in range(1, self.config.num_iterations):
                 # Update CEM distribution
                 self.cem_strategy.update(evaluated_candidates, iteration)
@@ -254,6 +317,91 @@ class MPCPlanner(Planner):
                 candidates.append(sequence)
         
         return candidates[:num_candidates]
+    
+    def _cem_refinement(
+        self,
+        latent: LatentGrid,
+        horizon: int,
+        initial_candidates: List[CandidateSequence],
+        num_candidates: int
+    ) -> List[CandidateSequence]:
+        """CEM refinement with HDC-seeded candidates retained."""
+        all_candidates = initial_candidates.copy()
+        
+        # Convert to numpy for CEM processing
+        if not self.multi_binary:  # Only for discrete actions
+            sequences = np.array([c.actions for c in initial_candidates])
+            scores = np.array([c.value for c in initial_candidates])
+            
+            # Initialize uniform probabilities if first time
+            if self.cem_state is None or self.cem_state.get('probs') is None:
+                uniform_prob = 1.0 / self.action_space_size
+                probs = np.full((horizon, self.action_space_size), uniform_prob)
+            else:
+                probs = np.array(self.cem_state['probs'])
+            
+            # HDC candidates to retain (keep them in first iteration)
+            hdc_candidates = [c for c in initial_candidates if c.source == "hdc"]
+            
+            for iteration in range(self.config.cem_iters):
+                # Refit distribution based on elites
+                probs = self.cem_refit_discrete(sequences, scores, self.config.cem_elite_frac)
+                
+                # Sample new candidates from updated distribution
+                n_new = num_candidates // 2
+                new_sequences = self.cem_sample_discrete(probs, n_new, horizon)
+                
+                # Evaluate new candidates
+                new_evaluated = []
+                for seq in new_sequences:
+                    value = self._evaluate_sequence(latent, seq.tolist())
+                    new_evaluated.append(CandidateSequence(
+                        actions=seq.tolist(),
+                        value=value,
+                        source="cem",
+                        metadata={"iteration": iteration + 1}
+                    ))
+                
+                # Combine with existing candidates
+                all_candidates.extend(new_evaluated)
+                
+                # Update sequences and scores for next iteration
+                all_sequences = np.array([c.actions for c in all_candidates])
+                all_scores = np.array([c.value for c in all_candidates])
+                
+                # Keep best candidates for next iteration
+                if iteration < self.config.cem_iters - 1:
+                    n_keep = num_candidates
+                    keep_idx = np.argsort(all_scores)[-n_keep:]
+                    sequences = all_sequences[keep_idx]
+                    scores = all_scores[keep_idx]
+                    all_candidates = [all_candidates[i] for i in keep_idx]
+                    
+                    # Always retain HDC candidates in first iteration
+                    if iteration == 0:
+                        all_candidates.extend(hdc_candidates)
+                        # Update arrays to include HDC
+                        sequences = np.array([c.actions for c in all_candidates])
+                        scores = np.array([c.value for c in all_candidates])
+            
+            # Store CEM state
+            self.cem_state = CEMState(
+                probs=probs.tolist(),
+                means=None,
+                elites_idx=[]
+            )
+            
+            # Log CEM info
+            if len(all_candidates) > 0:
+                best_score = max(c.value for c in all_candidates)
+                elite_size = max(1, int(len(initial_candidates) * self.config.cem_elite_frac))
+                logger.info(
+                    f"CEM refinement: iters={self.config.cem_iters}, "
+                    f"elite_frac={self.config.cem_elite_frac}, elite_size={elite_size}, "
+                    f"best_score={best_score:.3f}"
+                )
+        
+        return all_candidates
 
     def _evaluate_sequence(
         self,

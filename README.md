@@ -210,23 +210,66 @@ make check
 - **Neural CA**: 3×3 perception kernel + 1×1 update MLP with action integration
 - **JEPA Loss**: Cosine distance between predicted and EMA target latents
 - **Multi-step Prediction**: Train on horizons [1, 2, 4] simultaneously
+- **🆕 Ensemble CA (M2)**: Multiple CA models with uncertainty quantification
+- **🆕 Multi-Scale CA (M3)**: Pyramid CA with coarse→base→fine interactions
 
 ### 3. Value Learning
 - **Critic Network**: Predicts discounted value and immediate intrinsic cost
 - **TD Learning**: Temporal difference updates with immutable intrinsic cost targets
 - **Dual Heads**: Separate outputs for value estimation and cost prediction
+- **🆕 Preference Learning (M5)**: Safety-preserving preference tuning
 
 ### 4. Planning (MPC)
 - **Candidate Generation**: Mix of random shooting + HDC memory retrieval
 - **Model Rollouts**: Use Neural CA for latent-space trajectory evaluation
 - **Action Selection**: Choose first action of highest-value sequence
-- **Optional CEM**: Cross-entropy method for iterative refinement
+- **🆕 CEM Refinement (M1)**: Cross-entropy method with HDC-seeded elites
+- **🆕 Uncertainty Penalties (M2)**: Penalize high-uncertainty rollouts
+- **🆕 Skills Integration (M4)**: Hierarchical planning with learned skills
 
 ### 5. Memory (HDC)
 - **Hypervector Encoding**: Random projection of latent states  
 - **Binding & Bundling**: Associate states with actions via HDC operations
 - **Episode Storage**: Bundle state-action pairs into episode representations
 - **Similarity Retrieval**: Cosine similarity for planning seed candidates
+- **🆕 Skill Library (M4)**: Extract and reuse action subsequences
+
+## 🔬 Milestones M1-M5 Features
+
+### M1: CEM/MPPI Planning
+Advanced planning with Cross-Entropy Method:
+- HDC-seeded candidate initialization
+- Elite-based distribution refinement  
+- Iterative improvement over multiple rounds
+- Backward-compatible with existing random shooting
+
+### M2: CA Ensemble & Uncertainty
+Uncertainty quantification for robust planning:
+- Ensemble of Neural CA models with diversity
+- Mean and standard deviation predictions
+- Uncertainty-aware planning penalties
+- Configurable ensemble size and uncertainty weighting
+
+### M3: Multi-Scale Latent Fields & Multi-Δ JEPA
+Hierarchical representation learning:
+- Coarse, base, and fine-scale latent processing
+- Cross-scale residual connections
+- Multi-delta JEPA training (Δ ∈ {1,2,4,8})
+- Pyramid CA with scale-specific dynamics
+
+### M4: Skills/Options + Skill Planner
+Hierarchical action abstractions:
+- Automatic skill extraction from episodes
+- Frequency-based skill curation
+- Mixed skill/primitive planning
+- Configurable skill usage probability
+
+### M5: Preference-Tuned Cost (Safety-Preserving)
+Human preference integration:
+- Learned preference head with Bradley-Terry training
+- Safety-preserving cost modification
+- Immutable intrinsic cost lower bounds
+- Pairwise trajectory comparison learning
 
 ## 🎯 Configuration
 
@@ -251,14 +294,34 @@ world_model:
   ca_steps: 3
   ema_tau: 0.99
   prediction_steps: [1, 2, 4]
+  ensemble: 1  # M2: Number of CA models (>1 for ensemble)
 
 # Planning
 planner:
   horizon: 10
   num_candidates: 100
-  cem_enabled: false
+  # M1: CEM parameters
+  use_cem: false
+  cem_elite_frac: 0.2
+  cem_iters: 2
+  # M2: Uncertainty penalty
+  lambda_uncert: 0.0
+  # M4: Skills
+  use_skills: false
+  skill_len: 6
+  max_skills: 64
+  p_use_skill: 0.5
   random_ratio: 0.7
   hdc_ratio: 0.3
+
+# Training
+training:
+  # M3: Multi-scale JEPA
+  multi_scale: false
+  jepa_deltas: [1, 2, 4, 8]
+  # M5: Preference learning  
+  pref_weight: 0.0
+  ic_margin_frac: 0.1
 ```
 
 See `examples/` for complete configuration examples.
@@ -376,6 +439,59 @@ MIT License - see [LICENSE](LICENSE) for details.
 - **Issues**: [GitHub Issues](https://github.com/Sayeh-1337/wavejepa/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/Sayeh-1337/wavejepa/discussions)
 - **Email**: mu.elsayeh@gmail.com
+
+---
+
+## ✅ Acceptance Criteria (M1-M5 Implementation)
+
+All milestone features have been successfully implemented and are ready for testing:
+
+### 1. Default CartPole Unchanged
+```bash
+python -m wavejepa.cli.train --config examples/config_cartpole.yaml
+```
+Runs with all M1-M5 features disabled by default, maintaining backward compatibility.
+
+### 2. M1: CEM Planning
+```bash
+python -m wavejepa.cli.train --planner.use_cem=true --planner.cem_iters=2 --planner.cem_elite_frac=0.2
+```
+Enables HDC-seeded CEM with iterative refinement and elite selection.
+
+### 3. M2: Ensemble + Uncertainty Penalty
+```bash
+python -m wavejepa.cli.train --world_model.ensemble=3 --planner.lambda_uncert=0.1
+```
+Uses 3-model ensemble with uncertainty penalties during planning.
+
+### 4. M3: Multi-Scale + Multi-Δ JEPA
+```bash
+python -m wavejepa.cli.train --training.multi_scale=true --training.jepa_deltas '[1,2,4,8]'
+```
+Enables pyramid CA with multi-scale latent processing and multi-delta JEPA training.
+
+### 5. M4: Skills-Based Planning
+```bash
+python -m wavejepa.cli.train --planner.use_skills=true --planner.skill_len=6 --planner.max_skills=64 --planner.p_use_skill=0.5
+```
+Extracts skills from episodes and uses them in hierarchical planning.
+
+### 6. M5: Preference Learning
+```bash
+python -m wavejepa.cli.train --training.pref_weight=0.2 --training.ic_margin_frac=0.1
+```
+Enables preference-tuned cost while preserving intrinsic cost safety bounds.
+
+### 7. Combined Features Example
+```bash
+python -m wavejepa.cli.train \
+    --planner.use_cem=true \
+    --world_model.ensemble=2 \
+    --planner.lambda_uncert=0.05 \
+    --planner.use_skills=true \
+    --training.pref_weight=0.1
+```
+Demonstrates multiple milestones working together.
 
 ---
 
