@@ -16,7 +16,6 @@ from wavejepa.application.configurator import create_configurator
 from wavejepa.infrastructure.envs.cartpole import create_environment
 from wavejepa.infrastructure.perception.vector_encoder import create_vector_encoder
 from wavejepa.infrastructure.worldmodel.neural_ca import NeuralCA
-from wavejepa.infrastructure.worldmodel.ensemble_ca import EnsembleCA, create_neural_ca_factory
 from wavejepa.infrastructure.critic.critic import ValueCritic
 from wavejepa.infrastructure.planner.mpc import MPCPlanner
 from wavejepa.domain.hdc import HDCMemory

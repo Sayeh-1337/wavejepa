@@ -43,12 +43,14 @@ class JEPALoss(nn.Module):
         self,
         predicted_latents: List[Dict[int, LatentGrid]],
         target_latents: List[LatentGrid],
+        next_target_latents: List[LatentGrid] = None,
     ) -> torch.Tensor:
         """Compute JEPA loss.
         
         Args:
             predicted_latents: List of prediction dictionaries (step -> latent)
-            target_latents: List of target latents
+            target_latents: List of target latents (current observations)
+            next_target_latents: List of next target latents (next observations) - CRITICAL BUGFIX
             
         Returns:
             JEPA loss tensor
@@ -56,7 +58,10 @@ class JEPALoss(nn.Module):
         total_loss = 0.0
         num_losses = 0
         
-        for pred_dict, target in zip(predicted_latents, target_latents):
+        # Use next_target_latents if provided (bugfix), otherwise fall back to current targets
+        actual_targets = next_target_latents if next_target_latents is not None else target_latents
+        
+        for pred_dict, target in zip(predicted_latents, actual_targets):
             for step in self.prediction_steps:
                 if step in pred_dict:
                     pred = pred_dict[step]

@@ -10,7 +10,7 @@ grid:
 # Perception configuration
 perception:
   modality: "vector"
-  encoder_type: "mlp"
+  encoder_type: "linear"
   input_dim: 4  # CartPole state dimension
   hidden_dims: [128, 256]
   activation: "relu"
@@ -63,7 +63,6 @@ planner:
 
 # Intrinsic cost configuration
 intrinsic_cost:
-  cost_type: "cartpole"
   angle_weight: 1.0
   position_weight: 0.1
   angular_velocity_weight: 0.01

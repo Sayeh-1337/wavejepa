@@ -37,12 +37,46 @@ class MultiActionEmbed(nn.Module):
         return v.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, self.H, self.W)
 
 
+class EnemyMonitor(nn.Module):
+    """Tiny monitor for enemy detection from latent representations."""
+    
+    def __init__(self, C: int, device: str = "cpu"):
+        super().__init__()
+        self.C = C
+        self.device = device
+        
+        # Simple pooling + MLP to detect enemies
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.mlp = nn.Sequential(
+            nn.Linear(C, 32),
+            nn.ReLU(),
+            nn.Linear(32, 1),
+            nn.Sigmoid()
+        )
+        
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            z: Latent representation of shape (B, C, H, W)
+            
+        Returns:
+            Enemy logit of shape (B, 1) in range [0, 1]
+        """
+        # Global average pooling
+        pooled = self.pool(z).squeeze(-1).squeeze(-1)  # (B, C)
+        
+        # MLP to get enemy probability
+        enemy_logit = self.mlp(pooled)  # (B, 1)
+        
+        return enemy_logit
+
+
 class VisionAdapter:
     """Adapter for vision/image inputs with frame stacking and preprocessing."""
 
     def __init__(
         self,
-        img_size: int = 96,
+        img_size: int = 128,
         stack: int = 4,
         keep_grayscale: bool = True,
         device: str = "cpu",

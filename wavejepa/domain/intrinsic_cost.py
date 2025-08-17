@@ -302,7 +302,16 @@ class IntrinsicCostFactory:
         if config is None:
             return cost_class()
         else:
-            return cost_class(**config)
+            # Remove cost_type from config if present
+            config_copy = config.copy()
+            config_copy.pop('cost_type', None)
+            
+            # Filter config to only include valid arguments for the cost class
+            import inspect
+            valid_params = inspect.signature(cost_class.__init__).parameters.keys()
+            filtered_config = {k: v for k, v in config_copy.items() if k in valid_params}
+            
+            return cost_class(**filtered_config)
 
     @classmethod
     def register(
@@ -586,6 +595,54 @@ def doom_ic(
         info["frame_delta"] = frame_delta
     
     return cost_fn._compute_doom_cost(info)
+
+
+def doom_ic_deadly_corridor(
+    info: Dict[str, Any],
+    frame_delta: float,
+    enemy_center_logit: float = 0.5,
+    w_damage: float = 5.0,
+    w_ammo: float = 0.1,
+    w_stall: float = 0.01,
+    stall_thresh: float = 0.02,
+    w_aim: float = -0.02
+) -> float:
+    """Deadly Corridor specific intrinsic cost function.
+    
+    Args:
+        info: Environment info dict with health, ammo, etc.
+        frame_delta: Frame-to-frame movement delta
+        enemy_center_logit: Enemy detection logit (0-1)
+        w_damage: Weight for damage penalty
+        w_ammo: Weight for ammo waste penalty
+        w_stall: Weight for stalling penalty
+        stall_thresh: Stall threshold
+        w_aim: Weight for aim bonus (negative to reward aimed shots)
+        
+    Returns:
+        Intrinsic cost value
+    """
+    cost = 0.0
+    
+    # Damage penalty
+    if 'damage_taken' in info:
+        damage = info['damage_taken']
+        cost += w_damage * damage
+    
+    # Ammo waste penalty
+    if 'ammo_used' in info:
+        ammo_used = info['ammo_used']
+        cost += w_ammo * ammo_used
+    
+    # Stall penalty (not moving)
+    stall = max(0, stall_thresh - frame_delta)
+    cost += w_stall * stall
+    
+    # Aim bonus (small negative weight to reward aimed shots)
+    aim_bonus = torch.sigmoid(torch.tensor(enemy_center_logit)).item()
+    cost += w_aim * aim_bonus
+    
+    return cost
 
 
 # Register DoomIntrinsicCost with the factory

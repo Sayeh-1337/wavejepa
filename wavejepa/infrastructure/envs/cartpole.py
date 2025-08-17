@@ -53,14 +53,14 @@ class CartPoleWrapper(Environment):
         logger.info(f"Observation space: {self._observation_space}")
         logger.info(f"Action space: {self._action_space}")
 
-    def reset(self, seed: Optional[int] = None) -> Observation:
+    def reset(self, seed: Optional[int] = None) -> Tuple[Observation, Dict[str, Any]]:
         """Reset environment and return initial observation.
         
         Args:
             seed: Optional seed for this episode
             
         Returns:
-            Initial observation
+            Tuple of (initial observation, info)
         """
         # Use provided seed or instance seed
         reset_seed = seed if seed is not None else self.seed_value
@@ -74,9 +74,15 @@ class CartPoleWrapper(Environment):
         # Convert observation to standard format
         observation = self._process_observation(obs)
         
+        # Add episode info
+        info.update({
+            "episode": self.episode_count,
+            "episode_step": self.step_count,
+        })
+        
         logger.debug(f"Environment reset - Episode {self.episode_count}")
         
-        return observation
+        return observation, info
 
     def step(self, action: Action) -> Tuple[Observation, float, bool, bool, Dict]:
         """Take environment step.

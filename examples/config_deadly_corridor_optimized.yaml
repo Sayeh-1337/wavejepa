@@ -8,7 +8,7 @@ output_dir: "outputs/deadly_corridor_optimized"
 vizdoom:
   scenario: "deadly_corridor"
   frame_skip: 4
-  resolution: 64  # Good balance between detail and memory
+  resolution: 128  # Higher resolution for better enemy detection
   stack_frames: 4
   buttons: ["MOVE_LEFT", "MOVE_RIGHT", "MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT", "ATTACK"]
 
@@ -23,17 +23,18 @@ perception:
   modality: "vision"
   encoder_type: "conv"  # More memory efficient than ViT
   input_channels: 4
-  input_height: 64
-  input_width: 64
+  input_height: 128
+  input_width: 128
   patch_size: 3
   hidden_dims: [64, 128, 256]  # Progressive feature extraction
 
 # World model configuration (optimized for deadly corridor)
 world_model:
   ca_steps: 3  # Full CA steps for better prediction
-  action_dim: 7  # Multi-binary actions
+  action_dim: 8  # Multi-binary actions (7 buttons + 1 for no action)
   ema_tau: 0.995
   multi_binary_actions: true
+  n_buttons: 7  # Number of buttons for multi-binary mode
   perception_kernel_size: 3
   update_hidden_dim: 128
   action_embedding_dim: 64
@@ -53,11 +54,14 @@ hdc:
 
 # Planner configuration (optimized for deadly corridor)
 planner:
-  horizon: 10  # Longer horizon for corridor navigation
-  num_candidates: 128  # More candidates for better planning
+  horizon: 20  # Longer horizon for corridor navigation
+  num_candidates: 256  # More candidates for better planning
   strategy: "random"
   random_ratio: 0.6
   hdc_ratio: 0.4
+  use_cem: true  # Enable CEM for multi-binary actions
+  cem_elite_frac: 0.2
+  cem_iters: 2
 
 # Training configuration (optimized for deadly corridor)
 training:

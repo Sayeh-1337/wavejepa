@@ -140,6 +140,116 @@ class CEMPlannerMixin:
                 )
         
         return sequences
+    
+    def cem_refit_multi_binary(
+        self,
+        sequences: torch.Tensor,
+        scores: torch.Tensor,
+        elite_frac: float
+    ) -> torch.Tensor:
+        """Refit CEM distribution for multi-binary actions.
+        
+        Args:
+            sequences: Multi-binary sequences of shape (B, H, n_buttons)
+            scores: Sequence scores of shape (B,)
+            elite_frac: Fraction of sequences to use as elites
+            
+        Returns:
+            New Bernoulli probabilities of shape (H, n_buttons)
+        """
+        n_seqs, horizon, n_buttons = sequences.shape
+        n_elites = max(1, int(n_seqs * elite_frac))
+        
+        # Select elite sequences (highest scores)
+        elite_idx = torch.argsort(scores, descending=True)[:n_elites]
+        elite_sequences = sequences[elite_idx]  # (n_elites, H, n_buttons)
+        
+        # Compute new Bernoulli probabilities per (timestep, button)
+        new_probs = torch.zeros(horizon, n_buttons, device=sequences.device)
+        
+        for t in range(horizon):
+            for btn in range(n_buttons):
+                # Count how many elites pressed this button at this timestep
+                button_presses = elite_sequences[:, t, btn].sum()
+                new_probs[t, btn] = button_presses / n_elites
+        
+        # Add small epsilon for exploration
+        epsilon = 0.01
+        new_probs = (new_probs + epsilon) / (1.0 + epsilon)
+        
+        return new_probs
+    
+    def cem_sample_multi_binary(
+        self,
+        probs: torch.Tensor,
+        n_samples: int,
+        horizon: int,
+        n_buttons: int,
+        mutex_groups: List[List[int]] = None
+    ) -> torch.Tensor:
+        """Sample from CEM Bernoulli distribution with mutual exclusions.
+        
+        Args:
+            probs: Bernoulli probabilities of shape (H, n_buttons)
+            n_samples: Number of sequences to sample
+            horizon: Sequence length
+            n_buttons: Number of buttons
+            mutex_groups: Groups of mutually exclusive buttons
+            
+        Returns:
+            Multi-binary sequences of shape (n_samples, H, n_buttons)
+        """
+        device = probs.device
+        
+        # Sample from Bernoulli distributions
+        sequences = torch.rand(n_samples, horizon, n_buttons, device=device) < probs.unsqueeze(0)
+        sequences = sequences.float()
+        
+        # Apply mutual exclusions if provided
+        if mutex_groups is not None:
+            for group in mutex_groups:
+                if len(group) > 1:
+                    for b in range(n_samples):
+                        for h in range(horizon):
+                            group_buttons = sequences[b, h, group]
+                            if group_buttons.sum() > 1:
+                                # Pick one random button from the group
+                                active_idx = torch.randint(0, len(group), (1,)).item()
+                                for i, btn_idx in enumerate(group):
+                                    sequences[b, h, btn_idx] = 1.0 if i == active_idx else 0.0
+        
+        return sequences
+    
+    def limit_bursts(
+        self,
+        sequences: torch.Tensor,
+        button_idx: int,
+        max_len: int = 3
+    ) -> torch.Tensor:
+        """Limit consecutive button presses to max_len frames.
+        
+        Args:
+            sequences: Multi-binary sequences of shape (B, H, n_buttons)
+            button_idx: Index of button to limit
+            max_len: Maximum consecutive presses
+            
+        Returns:
+            Modified sequences with limited bursts
+        """
+        modified = sequences.clone()
+        batch_size, horizon, n_buttons = sequences.shape
+        
+        for b in range(batch_size):
+            current_burst = 0
+            for h in range(horizon):
+                if sequences[b, h, button_idx] > 0.5:  # Button pressed
+                    current_burst += 1
+                    if current_burst > max_len:
+                        modified[b, h, button_idx] = 0.0  # Turn off button
+                else:
+                    current_burst = 0  # Reset burst counter
+        
+        return modified
 
 
 class MPCPlanner(Planner, CEMPlannerMixin):
@@ -159,6 +269,7 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         skill_library = None,
         skills_library = None,
         llm_controller = None,
+        enemy_monitor = None,
     ) -> None:
         """Initialize MPC planner."""
         self.world_model = world_model
@@ -171,6 +282,7 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         self.n_buttons = n_buttons
         self.skill_library = skill_library or skills_library
         self.llm_controller = llm_controller
+        self.enemy_monitor = enemy_monitor
         
         # Set random seed
         if seed is not None:
@@ -195,6 +307,11 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         
         # Plan hints from LLM
         self.plan_hints: Optional[Any] = None
+        
+        # CEM configuration
+        self.use_cem = getattr(config, 'use_cem', False)
+        self.cem_elite_frac = getattr(config, 'cem_elite_frac', 0.2)
+        self.cem_iters = getattr(config, 'cem_iters', 2)
         
         logger.info(
             f"MPC planner initialized: horizon={config.horizon}, "
@@ -309,6 +426,11 @@ class MPCPlanner(Planner, CEMPlannerMixin):
             for _ in range(num_random):
                 # Sample multi-binary sequence
                 sequence = self.action_adapter.sample(1, horizon, self.device)[0]  # (horizon, n_buttons)
+                
+                # BURST LIMITER: Limit ATTACK button bursts to max 3 frames
+                attack_button_idx = self.n_buttons - 1  # ATTACK is typically last
+                sequence = self.limit_bursts(sequence.unsqueeze(0), attack_button_idx, max_len=3).squeeze(0)
+                
                 # Convert to list of numpy arrays for consistency
                 sequence = [sequence[t].cpu().numpy() for t in range(horizon)]
                 candidates.append(sequence)
@@ -495,6 +617,25 @@ class MPCPlanner(Planner, CEMPlannerMixin):
                         next_latent = self.world_model.predict(
                             current_latent, action, steps=self.config.rollout_steps
                         )
+                
+                # AIM-AWARE FIRING PENALTY (multi-binary mode only)
+                if self.enemy_monitor is not None and isinstance(action, (list, np.ndarray, torch.Tensor)):
+                    # Get enemy detection from current latent
+                    if isinstance(current_latent, torch.Tensor):
+                        enemy_logit = self.enemy_monitor(current_latent.unsqueeze(0) if current_latent.dim() == 3 else current_latent)
+                        enemy_prob = enemy_logit.squeeze().item()
+                    else:
+                        enemy_prob = 0.5  # Default if latent is not tensor
+                    
+                    # Check if ATTACK button is pressed (assuming it's the last button)
+                    attack_button_idx = self.n_buttons - 1  # ATTACK is typically last
+                    if len(action) > attack_button_idx and action[attack_button_idx] > 0.5:
+                        # Apply aim penalty: penalty = attack_pressed * (1 - enemy) * alpha
+                        alpha = 0.2  # Aim penalty weight
+                        aim_penalty = alpha * (1.0 - enemy_prob)
+                        total_value -= aim_penalty
+                        
+                        logger.debug(f"Step {i}: enemy_prob={enemy_prob:.3f}, aim_penalty={aim_penalty:.3f}")
             else:
                 # Discrete action (original)
                 next_latent = self.world_model.predict(

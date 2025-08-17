@@ -192,6 +192,20 @@ class PlannerConfig(BaseModel):
     )
 
 
+class DoomConfig(BaseModel):
+    """Configuration for ViZDoom environment."""
+    
+    scenario: str = Field(default="basic", description="ViZDoom scenario name")
+    buttons: List[str] = Field(
+        default_factory=lambda: ["MOVE_LEFT", "MOVE_RIGHT", "ATTACK"],
+        description="Available buttons"
+    )
+    frame_skip: int = Field(default=4, description="Frame skip for actions")
+    resolution: int = Field(default=128, description="Screen resolution")
+    stack: int = Field(default=4, description="Frame stacking")
+    grayscale: bool = Field(default=True, description="Use grayscale observations")
+
+
 class TrainingConfig(BaseModel):
     """Training configuration."""
     

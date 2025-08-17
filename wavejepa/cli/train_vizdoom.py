@@ -447,6 +447,19 @@ def main(
             console.print("[blue]Creating LLM controller...")
             llm_controller = LLMFactory.create_controller(config.llm)
         
+        # Create monitoring heads
+        monitors = None
+        if config.monitors and config.monitors.enabled:
+            console.print("[blue]Creating monitoring heads...")
+            monitors = create_monitors(config.grid.channels, config.training.device)
+        
+        # Create enemy monitor for aim-aware firing
+        enemy_monitor = None
+        if config.world_model.multi_binary_actions:
+            console.print("[blue]Creating enemy monitor...")
+            from wavejepa.infrastructure.perception.adapters import EnemyMonitor
+            enemy_monitor = EnemyMonitor(config.grid.channels, config.training.device)
+        
         # Create planner
         console.print("[blue]Creating MPC planner...")
         planner = MPCPlanner(
@@ -460,7 +473,8 @@ def main(
             multi_binary=config.world_model.multi_binary_actions,
             n_buttons=config.world_model.n_buttons,
             skills_library=skills_library,
-            llm_controller=llm_controller
+            llm_controller=llm_controller,
+            enemy_monitor=enemy_monitor
         )
         
         # Create configurator
@@ -471,12 +485,6 @@ def main(
             initial_horizon=config.planner.horizon,
             initial_candidates=config.planner.num_candidates
         )
-        
-        # Create monitoring heads
-        monitors = None
-        if config.monitors and config.monitors.enabled:
-            console.print("[blue]Creating monitoring heads...")
-            monitors = create_monitors(config.grid.channels, config.training.device)
 
         # Create agent
         console.print("[blue]Creating agent...")
@@ -493,6 +501,7 @@ def main(
         
         # Store additional components for training
         agent.monitors = monitors
+        agent.enemy_monitor = enemy_monitor
         agent.multi_binary = config.world_model.multi_binary_actions
         agent.monitor_weight = 0.1 if config.monitors else 0.0
         
