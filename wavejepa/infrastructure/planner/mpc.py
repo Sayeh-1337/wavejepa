@@ -9,7 +9,7 @@ import torch
 import numpy as np
 
 from wavejepa.config.schemas import PlannerConfig
-from wavejepa.domain.interfaces import WorldModel, Critic, Memory, Planner
+from wavejepa.domain.interfaces import WorldModel, Critic, Memory, Planner, CandidateMixer
 from wavejepa.domain.types import Action, ActionSequence, LatentGrid, Value
 from wavejepa.domain.planning import (
     PlanningResult, CandidateSequence, RandomShootingStrategy, CEMStrategy
@@ -270,6 +270,7 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         skills_library = None,
         llm_controller = None,
         enemy_monitor = None,
+        candidate_mixer: Optional[CandidateMixer] = None,
     ) -> None:
         """Initialize MPC planner."""
         self.world_model = world_model
@@ -283,6 +284,7 @@ class MPCPlanner(Planner, CEMPlannerMixin):
         self.skill_library = skill_library or skills_library
         self.llm_controller = llm_controller
         self.enemy_monitor = enemy_monitor
+        self.candidate_mixer = candidate_mixer
         
         # Set random seed
         if seed is not None:
@@ -407,6 +409,30 @@ class MPCPlanner(Planner, CEMPlannerMixin):
     ) -> List[ActionSequence]:
         """Generate candidate action sequences."""
         candidates = []
+        
+        # Use candidate mixer if available
+        if self.candidate_mixer is not None:
+            # Get context information for mixer
+            enemy_prob = 0.0
+            ammo = 50
+            
+            if self.enemy_monitor is not None:
+                try:
+                    enemy_prob = self.enemy_monitor.get_enemy_probability()
+                except Exception as e:
+                    logger.warning(f"Failed to get enemy probability: {e}")
+            
+            # Generate mixed candidates
+            mixed_candidates = self.candidate_mixer.sample(
+                latent=latent,
+                horizon=horizon,
+                num_candidates=num_candidates,
+                skills_topk=3,
+                enemy_prob=enemy_prob,
+                ammo=ammo
+            )
+            candidates.extend(mixed_candidates)
+            logger.debug(f"Generated {len(mixed_candidates)} mixed candidates")
         
         # Generate hint-based candidates if available (25-50% of total)
         hint_ratio = 0.3 if (self.plan_hints or self.llm_controller) else 0.0

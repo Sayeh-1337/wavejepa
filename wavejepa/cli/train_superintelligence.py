@@ -274,6 +274,35 @@ def train_superintelligence(
         render=True,  # Enable rendering to see the game screen
     )
     
+    # Create frame stacker for handling stacked observations
+    class FrameStacker:
+        def __init__(self, stack_size: int, frame_shape: tuple):
+            self.stack_size = stack_size
+            self.frame_shape = frame_shape
+            self.frames = [np.zeros(frame_shape, dtype=np.uint8) for _ in range(stack_size)]
+        
+        def reset(self, frame: np.ndarray) -> np.ndarray:
+            """Reset with initial frame."""
+            for i in range(self.stack_size):
+                self.frames[i] = frame.copy()
+            return self.get_stacked_frames()
+        
+        def update(self, frame: np.ndarray) -> np.ndarray:
+            """Update with new frame."""
+            # Shift frames and add new one
+            self.frames = self.frames[1:] + [frame.copy()]
+            return self.get_stacked_frames()
+        
+        def get_stacked_frames(self) -> np.ndarray:
+            """Get stacked frames as (stack_size, height, width)."""
+            return np.stack(self.frames, axis=0)
+    
+    # Initialize frame stacker
+    frame_stacker = FrameStacker(
+        stack_size=config.perception.input_channels,
+        frame_shape=(config.perception.input_height, config.perception.input_width)
+    )
+    
     # Create replay buffer
     replay_buffer = PixelReplayBuffer(
         capacity=config.training.replay_buffer_size,
@@ -344,15 +373,19 @@ def train_superintelligence(
             
             # Environment step
             if step == 0:
-                obs, _ = env.reset()
+                single_frame, _ = env.reset()
+                obs = frame_stacker.reset(single_frame)
                 agent.reset_episode()
             
             # Select action
             action = agent.act(obs)
             
             # Environment step
-            next_obs, reward, terminated, truncated, info = env.step(action)
+            single_next_frame, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
+            
+            # Stack frames for next observation
+            next_obs = frame_stacker.update(single_next_frame)
             
             # Add small delay to make rendering visible
             if step % render_interval == 0:
@@ -367,7 +400,8 @@ def train_superintelligence(
             # End episode
             if done:
                 episode_stats = agent.end_episode(obs, reward)
-                obs, _ = env.reset()
+                single_frame, _ = env.reset()
+                obs = frame_stacker.reset(single_frame)
                 agent.reset_episode()
                 
                 # Log episode stats

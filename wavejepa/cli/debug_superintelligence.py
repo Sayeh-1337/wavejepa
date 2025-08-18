@@ -18,7 +18,7 @@ from wavejepa.infrastructure.critic.critic import ValueCritic
 from wavejepa.infrastructure.hdc.hdc import HDCMemory
 from wavejepa.infrastructure.planner.mpc import MPCPlanner
 from wavejepa.infrastructure.configurator.adaptive import AdaptiveConfigurator
-from wavejepa.domain.intrinsic_cost import DoomIntrinsicCost
+from wavejepa.domain.intrinsic_cost_doom import DoomIntrinsicCost
 
 
 logger = logging.getLogger(__name__)
@@ -136,8 +136,9 @@ def test_component_creation(config_file: str):
             w_damage=config.intrinsic_cost.w_damage,
             w_ammo=config.intrinsic_cost.w_ammo,
             w_stall=config.intrinsic_cost.w_stall,
-            w_position=config.intrinsic_cost.w_position,
-            w_navigation=config.intrinsic_cost.w_navigation,
+            w_density=0.5,
+            w_focus=-0.3,
+            w_align=0.2,
             stall_thresh=config.intrinsic_cost.stall_thresh,
             damage_scale=config.intrinsic_cost.damage_scale,
             ammo_scale=config.intrinsic_cost.ammo_scale,
@@ -150,6 +151,41 @@ def test_component_creation(config_file: str):
             initial_config=config.model_dump()
         )
         console.print(f"[green]✓ Configurator created")
+        
+        # Test new superintelligence components
+        console.print("[blue]Testing new superintelligence components...")
+        
+        # Test event bus
+        from wavejepa.application.events import InMemoryEventBus
+        event_bus = InMemoryEventBus()
+        console.print(f"[green]✓ Event bus created")
+        
+        # Test goal manager
+        from wavejepa.application.goal_manager import HierarchicalGoalManager, GoalFactory
+        goal_manager = HierarchicalGoalManager()
+        scenario = GoalFactory.create_basic_scenario()
+        goal_manager.set_scenario_goal(scenario)
+        console.print(f"[green]✓ Goal manager created")
+        
+        # Test state machine
+        from wavejepa.application.agent_state_machine import FiniteStateMachine
+        state_machine = FiniteStateMachine(action_space_size=8)
+        console.print(f"[green]✓ State machine created")
+        
+        # Test candidate mixer
+        from wavejepa.infrastructure.planner.candidate_mixer import MixedCandidateMixer
+        candidate_mixer = MixedCandidateMixer(
+            action_space_size=8,
+            random_ratio=0.6,
+            skill_ratio=0.3,
+            hybrid_ratio=0.1
+        )
+        console.print(f"[green]✓ Candidate mixer created")
+        
+        # Test macro actions
+        from wavejepa.infrastructure.skills.macro_actions import MacroActionFactory
+        macro_actions = MacroActionFactory.create_default_macro_actions()
+        console.print(f"[green]✓ Macro actions created ({len(macro_actions)} actions)")
         
         console.print(f"[green]✓ All components created successfully")
         
@@ -201,14 +237,26 @@ def test_forward_pass(config_file: str):
         
         # Test world model
         console.print("[blue]Testing world model forward pass...")
-        action = torch.randint(0, config.world_model.n_buttons, (batch_size,), device=config.training.device)
+        if config.world_model.multi_binary_actions:
+            # For multi-binary actions, create one-hot encoded action vectors
+            action = torch.zeros(batch_size, config.world_model.n_buttons, device=config.training.device)
+            # Randomly activate some buttons for each batch
+            for i in range(batch_size):
+                num_active = torch.randint(1, min(4, config.world_model.n_buttons + 1), (1,)).item()
+                active_buttons = torch.randperm(config.world_model.n_buttons)[:num_active]
+                action[i, active_buttons] = 1.0
+        else:
+            # For discrete actions, create single action indices
+            action = torch.randint(0, config.world_model.n_buttons, (batch_size,), device=config.training.device)
         predicted_latent = world_model.predict(latent, action, steps=1)
         console.print(f"[green]✓ World model forward pass successful")
         
         # Test critic
         console.print("[blue]Testing critic forward pass...")
-        value, intrinsic_cost = critic(latent)
-        console.print(f"[green]✓ Critic forward pass successful, value shape: {value.shape}")
+        # Test with single latent (first one from batch)
+        single_latent = latent[0:1]  # Keep batch dimension for critic
+        value, intrinsic_cost = critic(single_latent)
+        console.print(f"[green]✓ Critic forward pass successful, value: {value:.4f}, ic: {intrinsic_cost:.4f}")
         
         console.print(f"[green]✓ All forward passes successful")
         

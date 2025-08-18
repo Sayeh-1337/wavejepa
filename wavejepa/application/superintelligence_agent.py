@@ -11,15 +11,22 @@ import numpy as np
 from wavejepa.config.schemas import WaveJEPAConfig
 from wavejepa.domain.interfaces import (
     Encoder, WorldModel, IntrinsicCost, Critic, Memory, Planner,
-    Environment, Configurator, LLMController
+    Environment, Configurator, LLMController, EventBus, GoalManager, AgentStateMachine,
+    EnemySpotted, EnemyKilled, TookDamage, AmmoLow, HealthLow, 
+    WaypointReached, KeyItemPicked, ScenarioCompleted
 )
 from wavejepa.domain.types import (
     Action, LatentGrid, Observation, IntrinsicCost as ICType,
     PlanSketch, GoalSpec, Constraints, Skill
 )
 from wavejepa.application.metrics import MetricsTracker
+from wavejepa.application.events import InMemoryEventBus
+from wavejepa.application.goal_manager import HierarchicalGoalManager, GoalFactory
+from wavejepa.application.agent_state_machine import FiniteStateMachine
 from wavejepa.infrastructure.worldmodel.meta_neural_ca import MetaNeuralCA
 from wavejepa.infrastructure.skills.hierarchical_skills import HierarchicalSkillLibrary
+from wavejepa.infrastructure.skills.macro_actions import MacroActionFactory
+from wavejepa.infrastructure.planner.candidate_mixer import MixedCandidateMixer
 from wavejepa.infrastructure.evaluation.adversarial_evaluator import SelfEvaluationSystem
 
 
@@ -41,6 +48,9 @@ class SuperintelligenceAgent:
         config: WaveJEPAConfig,
         metrics_tracker: Optional[MetricsTracker] = None,
         llm_controller: Optional[LLMController] = None,
+        event_bus: Optional[EventBus] = None,
+        goal_manager: Optional[GoalManager] = None,
+        state_machine: Optional[AgentStateMachine] = None,
     ) -> None:
         """Initialize superintelligence agent."""
         self.encoder = encoder
@@ -54,8 +64,17 @@ class SuperintelligenceAgent:
         self.metrics_tracker = metrics_tracker or MetricsTracker()
         self.llm_controller = llm_controller
         
+        # Initialize new components
+        self.event_bus = event_bus or InMemoryEventBus()
+        self.goal_manager = goal_manager or HierarchicalGoalManager()
+        self.state_machine = state_machine or FiniteStateMachine(
+            action_space_size=config.world_model.n_buttons
+        )
+        
         # Superintelligence components
+        latent_dim = config.grid.channels * config.grid.height * config.grid.width
         self.skill_library = HierarchicalSkillLibrary(
+            latent_dim=latent_dim,
             skill_dim=64,  # Default skill dimension
             max_skills=config.skills.max_skills if hasattr(config, 'skills') else 200,
             min_skill_length=config.skills.skill_length if hasattr(config, 'skills') else 5,
@@ -71,6 +90,17 @@ class SuperintelligenceAgent:
             action_dim=action_dim,
             device=config.training.device,
             evaluation_interval=config.self_evaluation.evaluation_interval if hasattr(config, 'self_evaluation') else 1000
+        )
+        
+        # Initialize macro actions and candidate mixer
+        self.macro_actions = MacroActionFactory.create_default_macro_actions()
+        self.candidate_mixer = MixedCandidateMixer(
+            action_space_size=config.world_model.n_buttons,
+            skill_library=self.skill_library,
+            macro_actions=self.macro_actions,
+            random_ratio=0.6,
+            skill_ratio=0.3,
+            hybrid_ratio=0.1
         )
         
         # Optimizers for all components
@@ -138,6 +168,98 @@ class SuperintelligenceAgent:
         
         logger.info("SuperintelligenceAgent initialized with all advanced components")
     
+    def setup_environment_integration(self, environment) -> None:
+        """Set up integration with enhanced VizDoom environment."""
+        if hasattr(environment, 'set_event_callback'):
+            # Set up event callback to receive domain events from environment
+            environment.set_event_callback(self._handle_environment_event)
+            logger.info("Environment event callback set up")
+        
+        if hasattr(environment, 'get_waypoint_provider'):
+            # Get waypoint provider for navigation
+            waypoint_provider = environment.get_waypoint_provider()
+            if waypoint_provider:
+                # Set up goal manager with scenario goals
+                scenario_goal = GoalFactory.create_scenario_goal(
+                    environment.scenario if hasattr(environment, 'scenario') else 'basic',
+                    waypoint_provider
+                )
+                self.goal_manager.set_scenario_goal(scenario_goal)
+                logger.info(f"Goal manager set up for scenario: {environment.scenario}")
+        
+        # Subscribe to domain events for state machine transitions
+        if self.event_bus:
+            self.event_bus.subscribe("enemy_spotted", self._handle_enemy_spotted)
+            self.event_bus.subscribe("enemy_killed", self._handle_enemy_killed)
+            self.event_bus.subscribe("took_damage", self._handle_took_damage)
+            self.event_bus.subscribe("ammo_low", self._handle_ammo_low)
+            self.event_bus.subscribe("health_low", self._handle_health_low)
+            self.event_bus.subscribe("waypoint_reached", self._handle_waypoint_reached)
+            self.event_bus.subscribe("key_item_picked", self._handle_key_item_picked)
+            self.event_bus.subscribe("scenario_completed", self._handle_scenario_completed)
+            logger.info("Event bus subscriptions set up")
+    
+    def _handle_environment_event(self, event) -> None:
+        """Handle domain events from the environment."""
+        if self.event_bus:
+            self.event_bus.publish(event)
+    
+    def _handle_enemy_spotted(self, event: EnemySpotted) -> None:
+        """Handle enemy spotted event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        logger.debug(f"Enemy spotted: prob={event.enemy_prob}, pos={event.position}")
+    
+    def _handle_enemy_killed(self, event: EnemyKilled) -> None:
+        """Handle enemy killed event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        if self.goal_manager:
+            self.goal_manager.advance_goal(event)
+        logger.debug(f"Enemy killed: count={event.kill_count}")
+    
+    def _handle_took_damage(self, event: TookDamage) -> None:
+        """Handle damage taken event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        logger.debug(f"Took damage: {event.damage}, health={event.health}")
+    
+    def _handle_ammo_low(self, event: AmmoLow) -> None:
+        """Handle low ammo event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        logger.debug(f"Ammo low: {event.ammo}")
+    
+    def _handle_health_low(self, event: HealthLow) -> None:
+        """Handle low health event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        logger.debug(f"Health low: {event.health}")
+    
+    def _handle_waypoint_reached(self, event: WaypointReached) -> None:
+        """Handle waypoint reached event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        if self.goal_manager:
+            self.goal_manager.advance_goal(event)
+        logger.debug(f"Waypoint reached: {event.waypoint_id}")
+    
+    def _handle_key_item_picked(self, event: KeyItemPicked) -> None:
+        """Handle key item picked event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        if self.goal_manager:
+            self.goal_manager.advance_goal(event)
+        logger.debug(f"Key item picked: {event.item_name}")
+    
+    def _handle_scenario_completed(self, event: ScenarioCompleted) -> None:
+        """Handle scenario completed event."""
+        if self.state_machine:
+            self.state_machine.transition(event)
+        if self.goal_manager:
+            self.goal_manager.advance_goal(event)
+        logger.info(f"Scenario completed with score: {event.score}")
+    
     def reset_episode(self) -> None:
         """Reset agent state for new episode."""
         self.step_count = 0
@@ -166,8 +288,16 @@ class SuperintelligenceAgent:
         # Store reward
         self.current_episode_rewards.append(reward)
         
-        # Compute intrinsic cost (placeholder - will be computed from environment info)
-        intrinsic_cost = 0.0  # Will be updated with actual info from environment
+        # Update agent state with observation info
+        self._update_agent_state(observation)
+        
+        # Process domain events from observation
+        self._process_domain_events(observation, observation.info if isinstance(observation, dict) else {})
+        
+        # Compute intrinsic cost using latent representation
+        # Extract features from latent for intrinsic cost computation
+        latent_features = self._extract_latent_features(latent)
+        intrinsic_cost = self.intrinsic_cost.compute(latent_features)
         self.current_episode_costs.append(intrinsic_cost)
         
         # Meta-learning: update context if using MetaNeuralCA
@@ -176,15 +306,32 @@ class SuperintelligenceAgent:
             if hasattr(self.world_model, 'current_context') and self.world_model.current_context is not None:
                 self.meta_context_history.append(self.world_model.current_context)
         
-        # Skill-based planning
-        relevant_skills = self.skill_library.get_relevant_skills(latent, num_skills=3)
+        # Get current state machine state
+        current_state = self.state_machine.get_current_state()
         
-        # Enhanced planning with skills and meta-learning
-        if relevant_skills and np.random.random() < 0.3:  # 30% chance to use skills
-            action = self._skill_based_planning(latent, relevant_skills)
-        else:
-            # Standard planning with meta-learning
-            action = self.planner.propose(latent)
+        # Create observation with enemy detection info for state machine
+        enhanced_observation = {
+            'raw_obs': observation,
+            'enemy_prob': latent_features.get('enemy_prob', 0.0),
+            'health': latent_features.get('health', 100.0),
+            'ammo': latent_features.get('ammo', 50.0),
+            'latent_features': latent_features
+        }
+        
+        # Use state machine to determine action
+        action = self.state_machine.act(enhanced_observation)
+        
+        # If state machine returns default action, use enhanced planning
+        if action == 0:  # Default no-op action
+            # Skill-based planning
+            relevant_skills = self.skill_library.get_relevant_skills(latent, num_skills=3)
+            
+            # Enhanced planning with skills and meta-learning
+            if relevant_skills and np.random.random() < 0.3:  # 30% chance to use skills
+                action = self._skill_based_planning(latent, relevant_skills)
+            else:
+                # Standard planning with meta-learning
+                action = self.planner.propose(latent)
         
         self.current_episode_actions.append(action)
         
@@ -193,7 +340,7 @@ class SuperintelligenceAgent:
         self.total_steps += 1
         self.skill_discovery_step += 1
         
-        # Track metrics
+        # Track metrics with enhanced information
         planning_time = time.time() - start_time
         self.metrics_tracker.log_step({
             "episode": self.episode_count,
@@ -202,16 +349,139 @@ class SuperintelligenceAgent:
             "planning_time": planning_time,
             "action": action,
             "reward": reward,
-            "num_skills_used": len(relevant_skills),
+            "num_skills_used": len(relevant_skills) if 'relevant_skills' in locals() else 0,
+            "fsm_state": current_state.value,
+            "goal_progress": self.goal_manager.get_progress() if self.goal_manager else 0.0,
         })
         
         logger.debug(
             f"Superintelligence step {self.step_count}: action={action}, "
             f"ic={intrinsic_cost:.3f}, time={planning_time:.3f}s, "
-            f"skills={len(relevant_skills)}"
+            f"state={current_state.value}, goal_progress={self.goal_manager.get_progress() if self.goal_manager else 0.0:.2f}"
         )
         
         return action
+    
+    def _extract_latent_features(self, latent: LatentGrid) -> Dict[str, Any]:
+        """Extract features from latent representation for intrinsic cost computation."""
+        if isinstance(latent, torch.Tensor):
+            latent_tensor = latent
+        else:
+            latent_tensor = torch.tensor(latent, device=self.config.training.device, dtype=torch.float32)
+        
+        latent_flat = latent_tensor.view(-1)
+        
+        # Basic features
+        features = {
+            "health": float(torch.mean(latent_flat).item()) * 100,
+            "ammo": float(torch.std(latent_flat).item()) * 50,
+            "kill_count": 0, "damage_taken": 0, "ammo_used": 0,
+            "position": (0.0, 0.0, 0.0), "frame_delta": 1.0,
+            "latent_energy": float(torch.norm(latent_flat).item()),
+            "latent_entropy": float(torch.var(latent_flat).item()),
+        }
+        
+        # Enemy detection based on latent patterns
+        # High variance in latent space often indicates enemy presence
+        latent_variance = float(torch.var(latent_flat).item())
+        enemy_prob = min(1.0, latent_variance * 10.0)  # Scale variance to probability
+        features["enemy_prob"] = enemy_prob
+        
+        # Add goal manager state if available
+        if self.goal_manager:
+            goal_state = self.goal_manager.get_state()
+            features.update(goal_state)
+        
+        return features
+
+    def _update_agent_state(self, observation: Observation) -> None:
+        """Update agent state with observation information."""
+        if self.goal_manager is None:
+            return
+        
+        # Extract state information from observation
+        state_info = {}
+        
+        if isinstance(observation, dict):
+            # Extract from observation dict (enhanced VizDoom environment)
+            state_info.update({
+                "health": observation.get("health", 100),
+                "ammo": observation.get("ammo", 50),
+                "kill_count": observation.get("kill_count", 0),
+                "position": observation.get("position", (0.0, 0.0, 0.0)),
+                "selected_weapon": observation.get("selected_weapon", 0),
+                "items": observation.get("items", {}),
+                "mission_progress": observation.get("mission_progress", 0.0),
+                "current_waypoint": observation.get("current_waypoint"),
+                "waypoint_progress": observation.get("waypoint_progress", 0.0),
+            })
+        else:
+            # Default values if observation is not a dict
+            state_info.update({
+                "health": 100,
+                "ammo": 50,
+                "kill_count": 0,
+                "position": (0.0, 0.0, 0.0),
+                "selected_weapon": 0,
+                "items": {},
+                "mission_progress": 0.0,
+                "current_waypoint": None,
+                "waypoint_progress": 0.0,
+            })
+        
+        # Update goal manager state
+        self.goal_manager.update_state(state_info)
+    
+    def _process_domain_events(self, observation: Observation, info: Dict[str, Any]) -> None:
+        """Process domain events from observation and info."""
+        # Check for enemy spotted
+        if hasattr(observation, 'get') and callable(observation.get):
+            enemy_prob = observation.get('enemy_prob', 0.0)
+            if enemy_prob > 0.3:
+                event = EnemySpotted(
+                    enemy_prob=enemy_prob,
+                    position=info.get('position', (0.0, 0.0, 0.0)),
+                    timestamp=time.time()
+                )
+                self._handle_enemy_spotted(event)
+        
+        # Check for damage taken
+        damage_taken = info.get('damage_taken', 0)
+        if damage_taken > 0:
+            event = TookDamage(
+                damage=damage_taken,
+                health=info.get('health', 100.0),
+                timestamp=time.time()
+            )
+            self._handle_took_damage(event)
+        
+        # Check for low ammo
+        ammo = info.get('ammo', 50.0)
+        if ammo < 10.0:
+            event = AmmoLow(
+                ammo=ammo,
+                timestamp=time.time()
+            )
+            self._handle_ammo_low(event)
+        
+        # Check for low health
+        health = info.get('health', 100.0)
+        if health < 30.0:
+            event = HealthLow(
+                health=health,
+                timestamp=time.time()
+            )
+            self._handle_health_low(event)
+        
+        # Check for enemy killed (simplified - would need more sophisticated detection)
+        kill_count = info.get('kill_count', 0)
+        if kill_count > getattr(self, '_last_kill_count', 0):
+            event = EnemyKilled(
+                kill_count=kill_count,
+                timestamp=time.time()
+            )
+            self._handle_enemy_killed(event)
+            self._last_kill_count = kill_count
     
     def _skill_based_planning(self, latent: LatentGrid, skills: List[Skill]) -> Action:
         """Plan using discovered skills."""
@@ -427,7 +697,10 @@ class SuperintelligenceAgent:
         """End current episode with superintelligence evaluation."""
         # Encode final observation
         final_latent = self.encoder.encode(final_observation)
-        final_ic = self.intrinsic_cost.compute(final_observation)
+        
+        # Extract features from final latent for intrinsic cost
+        final_features = self._extract_latent_features(final_latent)
+        final_ic = self.intrinsic_cost.compute(final_features)
         
         self.current_episode_latents.append(final_latent)
         self.current_episode_costs.append(final_ic)

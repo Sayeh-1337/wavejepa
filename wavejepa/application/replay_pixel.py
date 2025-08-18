@@ -292,6 +292,14 @@ class PixelReplayBuffer:
             "shape": (self.K, self.H, self.W),
         }
 
+    def get_state(self) -> Dict[str, Any]:
+        """Get current buffer state for checkpointing.
+        
+        Returns:
+            Dictionary with buffer state information
+        """
+        return self.get_stats()
+
     def get_random_batch_tensor(self, batch_size: int) -> torch.Tensor:
         """Get random batch as single tensor for quick testing.
         

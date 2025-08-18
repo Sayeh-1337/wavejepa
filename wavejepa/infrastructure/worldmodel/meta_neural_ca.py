@@ -59,6 +59,9 @@ class HyperNetwork(nn.Module):
         
         for i, (generator, shape) in enumerate(zip(self.weight_generators, self.target_shapes)):
             flat_weights = generator(encoded)
+            # Handle batched context - take mean across batch dimension
+            if flat_weights.dim() > 1:
+                flat_weights = flat_weights.mean(dim=0)
             weights.append(flat_weights.view(shape))
         
         return weights
@@ -272,7 +275,7 @@ class MetaNeuralCA(nn.Module, WorldModel):
                 if action_tensor.dim() == 1:
                     action_tensor = action_tensor.unsqueeze(0)
             else:
-                action_tensor = action
+                action_tensor = action.to(dtype=torch.float32)
                 if action_tensor.dim() == 1:
                     action_tensor = action_tensor.unsqueeze(0)
             

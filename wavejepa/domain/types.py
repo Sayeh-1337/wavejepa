@@ -129,6 +129,10 @@ class Skill:
     """Skill representation for LLM guidance."""
     name: str
     length: int
+    # Optional fields for discovered skills in the skill library
+    embedding: Optional[Array] = None
+    actions: Optional[List[Action]] = None
+    latents: Optional[List[LatentGrid]] = None
 
 
 # Configuration protocols

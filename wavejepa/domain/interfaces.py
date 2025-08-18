@@ -1,8 +1,8 @@
 """Core interfaces and protocols for the WaveJEPA domain."""
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Protocol
-
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Protocol, Callable
+from enum import Enum
 import torch
 
 from wavejepa.domain.types import (
@@ -24,6 +24,353 @@ from wavejepa.domain.types import (
     Critique,
     Skill,
 )
+
+
+class AgentState(Enum):
+    """Agent behavior states for the FSM."""
+    EXPLORE = "explore"
+    ENGAGE = "engage"
+    EVADE = "evade"
+    RELOAD = "reload"
+    NAVIGATE_TO_GOAL = "navigate_to_goal"
+    COMPLETE = "complete"
+
+
+class DomainEvent(ABC):
+    """Base class for domain events."""
+    
+    @property
+    @abstractmethod
+    def event_type(self) -> str:
+        """Get the event type identifier."""
+        pass
+
+
+class EnemySpotted(DomainEvent):
+    """Event when an enemy is detected."""
+    
+    def __init__(self, enemy_prob: float, position: Tuple[float, float]):
+        self.enemy_prob = enemy_prob
+        self.position = position
+    
+    @property
+    def event_type(self) -> str:
+        return "enemy_spotted"
+
+
+class EnemyKilled(DomainEvent):
+    """Event when an enemy is killed."""
+    
+    def __init__(self, kill_count: int):
+        self.kill_count = kill_count
+    
+    @property
+    def event_type(self) -> str:
+        return "enemy_killed"
+
+
+class TookDamage(DomainEvent):
+    """Event when the agent takes damage."""
+    
+    def __init__(self, damage: float, health: float):
+        self.damage = damage
+        self.health = health
+    
+    @property
+    def event_type(self) -> str:
+        return "took_damage"
+
+
+class AmmoLow(DomainEvent):
+    """Event when ammo is low."""
+    
+    def __init__(self, ammo: int, threshold: int = 10):
+        self.ammo = ammo
+        self.threshold = threshold
+    
+    @property
+    def event_type(self) -> str:
+        return "ammo_low"
+
+
+class HealthLow(DomainEvent):
+    """Event when health is low."""
+    
+    def __init__(self, health: float, threshold: float = 30.0):
+        self.health = health
+        self.threshold = threshold
+    
+    @property
+    def event_type(self) -> str:
+        return "health_low"
+
+
+class WaypointReached(DomainEvent):
+    """Event when a waypoint is reached."""
+    
+    def __init__(self, waypoint_id: str, position: Tuple[float, float]):
+        self.waypoint_id = waypoint_id
+        self.position = position
+    
+    @property
+    def event_type(self) -> str:
+        return "waypoint_reached"
+
+
+class KeyItemPicked(DomainEvent):
+    """Event when a key item is picked up."""
+    
+    def __init__(self, item_name: str):
+        self.item_name = item_name
+    
+    @property
+    def event_type(self) -> str:
+        return "key_item_picked"
+
+
+class ScenarioCompleted(DomainEvent):
+    """Event when the scenario is completed."""
+    
+    def __init__(self, score: float):
+        self.score = score
+    
+    @property
+    def event_type(self) -> str:
+        return "scenario_completed"
+
+
+class EventBus(Protocol):
+    """Event bus for domain events (Observer pattern)."""
+    
+    def subscribe(self, event_type: str, handler: Callable[[DomainEvent], None]) -> None:
+        """Subscribe to an event type.
+        
+        Args:
+            event_type: Type of event to subscribe to
+            handler: Callback function to handle the event
+        """
+        ...
+    
+    def publish(self, event: DomainEvent) -> None:
+        """Publish an event to all subscribers.
+        
+        Args:
+            event: Domain event to publish
+        """
+        ...
+    
+    def unsubscribe(self, event_type: str, handler: Callable[[DomainEvent], None]) -> None:
+        """Unsubscribe from an event type.
+        
+        Args:
+            event_type: Type of event to unsubscribe from
+            handler: Callback function to remove
+        """
+        ...
+
+
+class Goal(ABC):
+    """Abstract goal interface."""
+    
+    @abstractmethod
+    def is_applicable(self, state: Dict[str, Any]) -> bool:
+        """Check if this goal is applicable in the current state.
+        
+        Args:
+            state: Current agent state
+            
+        Returns:
+            True if goal is applicable
+        """
+        pass
+    
+    @abstractmethod
+    def progress(self, state: Dict[str, Any]) -> float:
+        """Get progress towards this goal [0, 1].
+        
+        Args:
+            state: Current agent state
+            
+        Returns:
+            Progress value between 0 and 1
+        """
+        pass
+    
+    @abstractmethod
+    def is_complete(self, state: Dict[str, Any]) -> bool:
+        """Check if this goal is complete.
+        
+        Args:
+            state: Current agent state
+            
+        Returns:
+            True if goal is complete
+        """
+        pass
+    
+    @abstractmethod
+    def next_subgoal(self) -> Optional['Goal']:
+        """Get the next subgoal if this one is complete.
+        
+        Returns:
+            Next subgoal or None if no more subgoals
+        """
+        pass
+
+
+class GoalManager(Protocol):
+    """Goal manager for hierarchical goal management."""
+    
+    def get_current_goal(self) -> Optional[Goal]:
+        """Get the current active goal.
+        
+        Returns:
+            Current goal or None if no active goals
+        """
+        ...
+    
+    def advance_goal(self, event: DomainEvent) -> None:
+        """Advance goals based on domain events.
+        
+        Args:
+            event: Domain event that may trigger goal advancement
+        """
+        ...
+    
+    def is_scenario_complete(self) -> bool:
+        """Check if the entire scenario is complete.
+        
+        Returns:
+            True if scenario is complete
+        """
+        ...
+
+
+class CandidateMixer(Protocol):
+    """Strategy for mixing different types of planning candidates."""
+    
+    def sample(
+        self, 
+        latent: LatentGrid, 
+        horizon: int, 
+        num_candidates: int,
+        skills_topk: int = 3,
+        enemy_prob: float = 0.0,
+        ammo: int = 50
+    ) -> List[ActionSequence]:
+        """Sample mixed candidates for planning.
+        
+        Args:
+            latent: Current latent state
+            horizon: Planning horizon
+            num_candidates: Number of candidates to generate
+            skills_topk: Top-k skills to consider
+            enemy_prob: Probability of enemy presence
+            ammo: Current ammo count
+            
+        Returns:
+            List of action sequences
+        """
+        ...
+
+
+class MacroAction(ABC):
+    """Abstract macro-action (Command pattern)."""
+    
+    @abstractmethod
+    def execute(self, state: Dict[str, Any]) -> ActionSequence:
+        """Execute the macro-action.
+        
+        Args:
+            state: Current agent state
+            
+        Returns:
+            Sequence of primitive actions
+        """
+        pass
+    
+    @abstractmethod
+    def can_execute(self, state: Dict[str, Any]) -> bool:
+        """Check if this macro-action can be executed.
+        
+        Args:
+            state: Current agent state
+            
+        Returns:
+            True if macro-action can be executed
+        """
+        pass
+
+
+class Option(ABC):
+    """Option interface for hierarchical skills."""
+    
+    @abstractmethod
+    def initiation_set(self, latent: LatentGrid) -> bool:
+        """Check if option can be initiated in this state.
+        
+        Args:
+            latent: Current latent state
+            
+        Returns:
+            True if option can be initiated
+        """
+        pass
+    
+    @abstractmethod
+    def policy(self, latent: LatentGrid) -> ActionSequence:
+        """Get action sequence for this option.
+        
+        Args:
+            latent: Current latent state
+            
+        Returns:
+            Sequence of actions
+        """
+        pass
+    
+    @abstractmethod
+    def termination(self, latent: LatentGrid) -> bool:
+        """Check if option should terminate.
+        
+        Args:
+            latent: Current latent state
+            
+        Returns:
+            True if option should terminate
+        """
+        pass
+
+
+class AgentStateMachine(Protocol):
+    """Finite state machine for agent behavior."""
+    
+    def get_current_state(self) -> AgentState:
+        """Get current agent state.
+        
+        Returns:
+            Current agent state
+        """
+        ...
+    
+    def transition(self, event: DomainEvent) -> None:
+        """Transition based on domain event.
+        
+        Args:
+            event: Domain event that may trigger transition
+        """
+        ...
+    
+    def act(self, observation: Observation) -> Action:
+        """Act based on current state.
+        
+        Args:
+            observation: Current observation
+            
+        Returns:
+            Action to take
+        """
+        ...
 
 
 class Encoder(Protocol):

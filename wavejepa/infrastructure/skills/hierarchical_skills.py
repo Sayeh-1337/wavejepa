@@ -102,6 +102,7 @@ class HierarchicalSkillLibrary:
     
     def __init__(
         self,
+        latent_dim: int = 64 * 10 * 10,
         skill_dim: int = 32,
         max_skills: int = 100,
         min_skill_length: int = 3,
@@ -116,7 +117,7 @@ class HierarchicalSkillLibrary:
         
         # Skill autoencoder
         self.autoencoder = SkillAutoencoder(
-            latent_dim=64 * 10 * 10,  # From your config
+            latent_dim=latent_dim,
             skill_dim=skill_dim,
             device=device
         )
@@ -133,7 +134,9 @@ class HierarchicalSkillLibrary:
         self.similarity_threshold = 0.8
         self.usage_threshold = 5
         
-        logger.info(f"HierarchicalSkillLibrary initialized with {max_skills} max skills")
+        logger.info(
+            f"HierarchicalSkillLibrary initialized with {max_skills} max skills, latent_dim={latent_dim}"
+        )
     
     def add_episode(self, latents: List[LatentGrid], actions: List[Action]) -> None:
         """Add episode for skill discovery."""

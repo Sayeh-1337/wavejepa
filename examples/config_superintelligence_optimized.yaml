@@ -1,0 +1,87 @@
+# Optimized Superintelligence Configuration for ViZDoom
+# Focused on performance, stability, and effective learning
+
+training:
+  seed: 42
+  max_episodes: 100
+  max_steps_per_episode: 1000
+  learning_rate: 0.0001  # Lower learning rate for stability
+  batch_size: 32
+  update_frequency: 4  # Update every 4 steps
+  target_update_frequency: 1000
+  gamma: 0.99
+  epsilon_start: 1.0
+  epsilon_end: 0.01
+  epsilon_decay: 0.995
+  buffer_size: 100000
+  min_buffer_size: 1000
+
+vizdoom:
+  scenario: "deadly_corridor"  # Focus on deadly corridor for testing
+  resolution: 128  # Lower resolution for speed
+  frame_skip: 4
+  grayscale: true
+  render: false  # Disable rendering for speed
+
+world_model:
+  latent_dim: 256
+  hidden_dim: 512
+  num_layers: 4
+  dropout: 0.1
+  multi_binary_actions: true
+  n_buttons: 7
+
+perception:
+  input_height: 128
+  input_width: 128
+  channels: 1  # Grayscale
+  frame_stack: 4
+
+planner:
+  horizon: 8  # Shorter horizon for faster planning
+  num_candidates: 32  # Fewer candidates for speed
+  temperature: 0.8
+  top_k: 8
+  skill_mix_ratio: 0.3  # More skill-based actions
+  macro_action_ratio: 0.2  # Include macro actions
+
+intrinsic_cost:
+  # Optimized weights for deadly corridor
+  damage_weight: 2.0
+  ammo_used_weight: 0.5
+  stall_weight: 1.0
+  aim_alignment_weight: 1.5
+  threat_density_weight: 2.0
+  focus_weight: 1.0
+  health_weight: 3.0
+  ammo_weight: 1.0
+  kill_reward_weight: 5.0
+  waypoint_reward_weight: 2.0
+
+superintelligence:
+  # Disable complex features for stability
+  enable_llm: false
+  enable_adversarial_evaluation: false
+  enable_meta_learning: false
+  
+  # Focus on core learning
+  enable_hierarchical_skills: true
+  enable_goal_management: true
+  enable_event_bus: true
+  
+  # Performance optimizations
+  enable_frame_skipping: true
+  enable_action_repeat: true
+  enable_mixed_precision: true
+  enable_cuda_graphs: false  # Disable for stability
+  
+  # Training stability
+  gradient_clip: 1.0
+  warmup_steps: 1000
+  evaluation_interval: 100
+
+logging:
+  level: "INFO"
+  log_interval: 10
+  eval_interval: 50
+  save_interval: 500

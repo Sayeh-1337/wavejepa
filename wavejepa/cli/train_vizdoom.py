@@ -35,7 +35,13 @@ from wavejepa.infrastructure.planner.mpc import MPCPlanner
 from wavejepa.domain.hdc import HDCMemory
 from wavejepa.domain.intrinsic_cost import IntrinsicCostFactory, DoomIntrinsicCost, doom_ic
 from wavejepa.infrastructure.perception.monitors import create_monitors
-from wavejepa.domain.skills import SkillLibrary
+
+# Skills library is optional in some setups; import lazily to avoid hard dependency
+try:
+    from wavejepa.domain.skills import SkillLibrary  # type: ignore
+    SKILLS_AVAILABLE = True
+except Exception:
+    SKILLS_AVAILABLE = False
 
 # Try to import LLM components
 try:
@@ -434,7 +440,7 @@ def main(
         
         # Create skills library if enabled
         skills_library = None
-        if config.skills and config.skills.enabled:
+        if SKILLS_AVAILABLE and config.skills and config.skills.enabled:
             console.print("[blue]Creating skills library...")
             skills_library = SkillLibrary(
                 max_skills=config.skills.max_skills,

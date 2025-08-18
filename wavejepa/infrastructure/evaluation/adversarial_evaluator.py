@@ -48,14 +48,13 @@ class AdversarialEvaluator(nn.Module):
             nn.Sigmoid(),
         )
         
-        # Failure mode classifier
+        # Failure mode classifier (outputs logits, softmax applied in classify_failure_mode)
         self.failure_classifier = nn.Sequential(
             nn.Linear(latent_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU(),
-            nn.Linear(hidden_dim, 5),  # 5 failure modes
-            nn.Softmax(dim=1),
+            nn.Linear(hidden_dim, 5),  # 5 failure modes (logits)
         )
         
         self.to(device)
@@ -115,9 +114,13 @@ class AdversarialEvaluator(nn.Module):
         latent_flat = latent_tensor.view(-1)
         
         # Classify failure mode
-        failure_probs = self.failure_classifier(latent_flat)
-        failure_mode = torch.argmax(failure_probs).item()
-        confidence = failure_probs[failure_mode].item()
+        # Ensure a batch dimension for the classifier
+        latent_batched = latent_flat.unsqueeze(0)  # (1, latent_dim)
+        failure_logits = self.failure_classifier(latent_batched)  # (1, 5)
+        # Apply softmax manually to avoid dimension issues
+        failure_probs = torch.softmax(failure_logits, dim=-1)  # Use dim=-1 for last dimension
+        failure_mode = torch.argmax(failure_probs, dim=-1).item()
+        confidence = failure_probs[0, failure_mode].item()
         
         return failure_mode, confidence
     
