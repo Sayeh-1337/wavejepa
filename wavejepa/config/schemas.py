@@ -26,7 +26,7 @@ class PerceptionConfig(BaseModel):
     modality: Literal["vector", "vision", "audio", "signal"] = Field(
         default="vector", description="Input modality type"
     )
-    encoder_type: Literal["linear", "conv", "vit"] = Field(
+    encoder_type: Literal["linear", "conv", "vit", "contrastive"] = Field(
         default="linear", description="Encoder architecture"
     )
     
@@ -66,6 +66,11 @@ class PerceptionConfig(BaseModel):
 
 class WorldModelConfig(BaseModel):
     """Configuration for Neural CA world model."""
+    
+    # Model type
+    type: Literal["neural_ca", "meta_neural_ca"] = Field(
+        default="neural_ca", description="World model type"
+    )
     
     # CA architecture
     ca_steps: int = Field(default=3, description="Number of CA update steps")
@@ -536,6 +541,84 @@ class LLMConfig(BaseModel):
         return v
 
 
+class MetaLearningConfig(BaseModel):
+    """Configuration for meta-learning components."""
+    
+    enabled: bool = Field(default=True, description="Enable meta-learning")
+    meta_context_dim: int = Field(default=256, description="Meta-context dimension")
+    adaptation_rate: float = Field(default=0.1, description="Meta-adaptation rate")
+    hypernetwork_hidden_dim: int = Field(default=512, description="Hypernetwork hidden dimension")
+
+
+class ContrastiveConfig(BaseModel):
+    """Configuration for contrastive learning."""
+    
+    temperature: float = Field(default=0.1, description="Contrastive temperature")
+    queue_size: int = Field(default=65536, description="Queue size for negative samples")
+    momentum: float = Field(default=0.999, description="Momentum encoder update rate")
+    projection_dim: int = Field(default=128, description="Projection head dimension")
+
+
+class AdversarialEvaluationConfig(BaseModel):
+    """Configuration for adversarial evaluation."""
+    
+    enabled: bool = Field(default=True, description="Enable adversarial evaluation")
+    evaluation_interval: int = Field(default=100, description="Evaluation interval")
+    perturbation_strength: float = Field(default=0.1, description="Perturbation strength")
+    robustness_threshold: float = Field(default=0.7, description="Robustness threshold")
+
+
+class SelfEvaluationConfig(BaseModel):
+    """Configuration for self-evaluation system."""
+    
+    enabled: bool = Field(default=True, description="Enable self-evaluation")
+    evaluation_interval: int = Field(default=50, description="Evaluation interval")
+    performance_window: int = Field(default=100, description="Performance evaluation window")
+    suggestion_interval: int = Field(default=50, description="Suggestion generation interval")
+
+
+class CurriculumConfig(BaseModel):
+    """Configuration for curriculum learning."""
+    
+    enabled: bool = Field(default=True, description="Enable curriculum learning")
+    difficulty_start: float = Field(default=0.1, description="Starting difficulty")
+    difficulty_end: float = Field(default=1.0, description="Ending difficulty")
+    difficulty_ramp_steps: int = Field(default=10000, description="Steps to ramp difficulty")
+    max_difficulty: float = Field(default=1.0, description="Maximum difficulty")
+
+
+class TransferConfig(BaseModel):
+    """Configuration for transfer learning."""
+    
+    enabled: bool = Field(default=True, description="Enable transfer learning")
+    source_tasks: List[str] = Field(default_factory=list, description="Source tasks for transfer")
+    transfer_interval: int = Field(default=1000, description="Transfer evaluation interval")
+
+
+class EnsembleConfig(BaseModel):
+    """Configuration for ensemble methods."""
+    
+    enabled: bool = Field(default=True, description="Enable ensemble methods")
+    num_models: int = Field(default=3, description="Number of ensemble models")
+    diversity_weight: float = Field(default=0.1, description="Diversity regularization weight")
+
+
+class MultiScaleConfig(BaseModel):
+    """Configuration for multi-scale processing."""
+    
+    enabled: bool = Field(default=True, description="Enable multi-scale processing")
+    scales: List[float] = Field(default_factory=lambda: [0.5, 1.0, 2.0], description="Processing scales")
+    fusion_method: str = Field(default="attention", description="Scale fusion method")
+
+
+class TemporalConfig(BaseModel):
+    """Configuration for temporal processing."""
+    
+    enabled: bool = Field(default=True, description="Enable temporal processing")
+    sequence_length: int = Field(default=32, description="Temporal sequence length")
+    memory_size: int = Field(default=1024, description="Temporal memory size")
+
+
 class WaveJEPAConfig(BaseModel):
     """Main configuration for WaveJEPA system."""
     
@@ -561,6 +644,17 @@ class WaveJEPAConfig(BaseModel):
     
     # Memory optimization
     memory_optimization: MemoryOptimizationConfig = Field(default_factory=MemoryOptimizationConfig)
+    
+    # Superintelligence components
+    meta_learning: MetaLearningConfig = Field(default_factory=MetaLearningConfig)
+    contrastive: ContrastiveConfig = Field(default_factory=ContrastiveConfig)
+    adversarial_evaluation: AdversarialEvaluationConfig = Field(default_factory=AdversarialEvaluationConfig)
+    self_evaluation: SelfEvaluationConfig = Field(default_factory=SelfEvaluationConfig)
+    curriculum: CurriculumConfig = Field(default_factory=CurriculumConfig)
+    transfer: TransferConfig = Field(default_factory=TransferConfig)
+    ensemble: EnsembleConfig = Field(default_factory=EnsembleConfig)
+    multi_scale: MultiScaleConfig = Field(default_factory=MultiScaleConfig)
+    temporal: TemporalConfig = Field(default_factory=TemporalConfig)
     
     # Global settings
     experiment_name: str = Field(

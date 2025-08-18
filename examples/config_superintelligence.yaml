@@ -1,0 +1,238 @@
+experiment_name: "vizdoom_superintelligence"
+output_dir: "outputs/vizdoom_superintelligence"
+
+# Grid configuration (enhanced for superintelligence)
+grid:
+  channels: 128  # Increased for richer representations
+  height: 12     # Larger grid for better spatial awareness
+  width: 12
+
+# Perception configuration (contrastive learning)
+perception:
+  modality: "vision"
+  encoder_type: "contrastive"  # New contrastive encoder
+  input_channels: 4
+  input_height: 160
+  input_width: 160
+  hidden_dims: [128, 256, 512, 1024]  # Deeper network
+  temperature: 0.1  # Contrastive learning temperature
+
+# Meta-learning world model
+world_model:
+  type: "meta_neural_ca"  # New meta-learning CA
+  ca_steps: 6  # More CA steps for complex dynamics
+  action_dim: 8
+  ema_tau: 0.999  # Higher EMA for stability
+  multi_binary_actions: true
+  n_buttons: 7
+  perception_kernel_size: 3
+  update_hidden_dim: 512  # Larger hidden dimension
+  action_embedding_dim: 256  # Larger action embedding
+  meta_context_dim: 256  # Meta-learning context dimension
+
+# Enhanced critic configuration
+critic:
+  hidden_dims: [1024, 512, 256, 128]  # Much deeper critic
+  activation: "gelu"  # Better activation
+  dropout: 0.2
+  gamma: 0.999  # Higher discount for long-term planning
+  td_steps: 5  # Multi-step TD
+  value_loss_weight: 1.0
+  ic_loss_weight: 0.2
+
+# Hierarchical skill library
+skills:
+  enabled: true
+  skill_dim: 64  # Larger skill dimension
+  max_skills: 200  # More skills
+  min_skill_length: 5
+  max_skill_length: 30
+  skill_discovery_interval: 50
+
+# Enhanced HDC memory
+hdc:
+  retrieval_top_k: 16  # More memory retrieval
+  hv_dim: 4096  # Larger hypervector dimension
+  max_episodes: 2000  # More episodes
+  cleanup_interval: 200
+
+# Enhanced planner with meta-learning
+planner:
+  horizon: 30  # Longer horizon for complex planning
+  num_candidates: 512  # More candidates
+  strategy: "hybrid"
+  random_ratio: 0.4
+  hdc_ratio: 0.6
+  use_cem: true
+  cem_elite_frac: 0.1
+  cem_iters: 5
+  cem_noise_std: 0.2
+  rollout_steps: 10
+  terminal_value_weight: 2.0
+
+# Enhanced intrinsic cost for superintelligence
+intrinsic_cost:
+  cost_type: "doom"
+  preset: "deadly_corridor"
+  w_damage: 10.0  # Higher damage penalty
+  w_ammo: 0.02   # Lower ammo penalty
+  w_stall: 0.005 # Lower stall penalty
+  w_position: 0.3 # Higher position progress bonus
+  w_navigation: 0.5 # Higher navigation reward
+  w_aim: -0.1    # Aim bonus
+  w_lateral: -0.05 # Lateral movement bonus
+  w_progress: -0.2 # Forward progress bonus
+  w_armor: -1.0  # Armor collection bonus
+  stall_thresh: 0.005 # Lower stall threshold
+  damage_scale: 0.2  # Lower damage scale
+  ammo_scale: 0.05   # Lower ammo scale
+
+# Environment configuration
+environment:
+  name: "VizDoom"
+  resolution: 160
+  frame_skip: 4
+  grayscale: true
+  multi_binary: true
+  n_buttons: 7
+  enable_monitors: true
+  monitor_weight: 0.2
+
+# VizDoom configuration
+vizdoom:
+  scenario: "deadly_corridor"
+  resolution: 160
+  frame_skip: 4
+  grayscale: true
+  buttons:
+    - "MOVE_LEFT"
+    - "MOVE_RIGHT"
+    - "MOVE_FORWARD"
+    - "MOVE_BACKWARD"
+    - "TURN_LEFT"
+    - "TURN_RIGHT"
+    - "ATTACK"
+  stack_frames: 4
+  track_health: true
+  track_ammo: true
+  track_damage: true
+
+# Enhanced training configuration
+training:
+  device: "cuda"
+  seed: 42
+  batch_size: 256  # Larger batch size
+  learning_rate: 1e-4  # Lower learning rate for stability
+  warmup_steps: 10000  # Longer warmup
+  train_interval: 5  # More frequent training
+  train_steps: 10  # More training steps per interval
+  buffer_size: 200000  # Larger buffer
+  gradient_clip: 0.5
+  aux_weight: 0.5  # Higher auxiliary weight for self-learning
+
+# Meta-learning configuration
+meta_learning:
+  enabled: true
+  meta_lr: 1e-5  # Meta-learning rate
+  meta_steps: 3  # Meta-update steps
+  adaptation_rate: 0.1  # Fast adaptation rate
+
+# Contrastive learning configuration
+contrastive:
+  temperature: 0.1
+  queue_size: 65536
+  momentum: 0.999
+  projection_dim: 128
+
+# Adversarial evaluation configuration
+adversarial_evaluation:
+  enabled: true
+  evaluation_interval: 500
+  epsilon: 0.1  # Perturbation strength
+  robustness_threshold: 0.7
+
+# Self-evaluation configuration
+self_evaluation:
+  enabled: true
+  evaluation_interval: 1000
+  improvement_threshold: 0.05
+  suggestion_interval: 50
+
+# Memory optimization settings
+memory_optimization:
+  enabled: true
+  memory_monitor_interval: 200
+  gradient_accumulation_steps: 4
+  chunk_size: 32
+  clear_memory_interval: 1000
+  max_ram_usage_percent: 85
+  max_gpu_usage_gb: 12
+
+# LLM configuration (enhanced for superintelligence)
+llm:
+  enabled: true
+  provider: "offline_testing"
+  replanning_interval: 20  # More frequent replanning
+  pref_max: 0.1  # Lower preference max for focused guidance
+  temperature: 0.01  # Lower temperature for deterministic guidance
+  system_prompt: "You are a superintelligent AI helping an agent master VizDoom Deadly Corridor. Focus on: 1) Meta-learning and self-improvement strategies, 2) Hierarchical skill decomposition and composition, 3) Robustness and adversarial training, 4) Long-term planning and foresight, 5) Continuous self-evaluation and improvement. Think like a superintelligence that can design its own learning objectives and curricula."
+
+# Configurator configuration (enhanced)
+configurator:
+  type: "adaptive"
+  initial_horizon: 20
+  initial_candidates: 512
+  adaptation_rate: 0.1
+  performance_window: 100
+
+# Monitoring configuration (enhanced)
+monitors:
+  enabled: true
+  predict_health: true
+  predict_ammo: true
+  predict_enemy: true
+  predict_armor: true
+  enemy_heatmap: true
+  heatmap_resolution: 128
+  hidden_dim: 256
+  attention_heads: 8
+
+# Curriculum learning configuration
+curriculum:
+  enabled: true
+  difficulty_levels: 5
+  progression_criteria: "success_rate"
+  progression_threshold: 0.8
+  difficulty_increase_rate: 0.1
+  max_difficulty: 1.0
+
+# Transfer learning configuration
+transfer:
+  enabled: true
+  source_scenarios: ["basic", "defend_center", "take_cover"]
+  target_scenario: "deadly_corridor"
+  transfer_ratio: 0.3
+  adaptation_steps: 1000
+
+# Ensemble configuration
+ensemble:
+  enabled: true
+  num_models: 3
+  diversity_weight: 0.1
+  uncertainty_penalty: 0.2
+  model_selection: "uncertainty_weighted"
+
+# Multi-scale processing
+multi_scale:
+  enabled: true
+  scales: [0.5, 1.0, 2.0]
+  fusion_method: "attention"
+  scale_weights: [0.2, 0.6, 0.2]
+
+# Temporal modeling
+temporal:
+  enabled: true
+  sequence_length: 16
+  attention_heads: 8
+  temporal_horizon: 32
+  memory_size: 1024
