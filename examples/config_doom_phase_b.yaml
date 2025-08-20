@@ -1,0 +1,151 @@
+# Phase B: JEPA/Neural-CA Pretrain Configuration
+# Train world model only on replay from A (no updates to policy path)
+
+train:
+  # Training parameters
+  total_steps: 500000
+  eval_interval: 5000
+  checkpoint_interval: 2500
+  log_interval: 100
+  
+  # Environment settings
+  batch_size: 1024  # larger batches for world model training
+  num_epochs: 1
+  num_minibatches: 1
+  
+  # Performance optimizations
+  amp: true
+  compile: true
+  channels_last: true
+  cudnn_benchmark: true
+  pin_memory: true
+  num_workers: 8
+  
+  # Replay buffer settings
+  replay_buffer_size: 1000000
+  replay_batch_size: 1024
+  replay_ratio: 0.8  # 80% from replay, 20% fresh data
+  
+  # Augmentations (same as Phase A)
+  augmentations:
+    random_resized_crop:
+      scale: [0.8, 1.0]
+      ratio: [0.9, 1.1]
+    color_jitter:
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.1
+    gaussian_blur:
+      kernel_size: 3
+      sigma: [0.1, 0.5]
+
+jepa:
+  # JEPA hyperparameters
+  lr: 1e-4
+  ema_beta: 0.99
+  energy_type: "cosine"  # or "l2"
+  energy_scale: 1.0
+  
+  # VICReg settings
+  vicreg:
+    var_weight: 1.0
+    inv_weight: 1.0
+    cov_weight: 0.01
+    std_weight: 1.0
+  
+  # Prediction horizon
+  prediction_horizon: 8
+  context_length: 4
+
+neural_ca:
+  # Neural CA settings
+  cell_size: 256
+  num_cells: 64
+  num_layers: 2
+  activation: "relu"
+  use_layer_norm: true
+  
+  # CA update rules
+  update_probability: 0.5
+  stochastic_updates: true
+  temperature: 1.0
+
+encoder:
+  # Encoder settings (same as Phase A)
+  in_channels: 4
+  base_channels: 16
+  latent_dim: 256
+  input_height: 72
+  input_width: 128
+  use_rnn: false  # No RNN for world model pretrain
+  rnn_type: "lstm"
+  rnn_hidden_size: 256
+
+environment:
+  # ViZDoom settings (same as Phase A)
+  scenario: "basic"
+  screen_width: 128
+  screen_height: 72
+  screen_channels: 1
+  frame_skip: 4
+  action_repeat: 1
+  max_episode_steps: 2100
+  
+  # Game settings
+  doom_skill: 3
+  doom_visible: false
+  doom_sound: false
+  doom_allow_all_actions: true
+
+evaluation:
+  # Validation settings
+  val_interval: 1000
+  val_episodes: 20
+  scenarios:
+    - "basic"
+    - "deadly_corridor"
+  seeds: [42, 123, 456, 789]
+  
+  # World model metrics
+  track_energy: true
+  track_vicreg_loss: true
+  track_encoder_variance: true
+
+logging:
+  # Logging settings
+  use_wandb: false
+  wandb_project: "wavejepa"
+  wandb_run_name: null
+  log_level: "INFO"
+  
+  # Metrics to track
+  tracked_metrics:
+    - "jepa_energy"
+    - "vicreg_var_loss"
+    - "vicreg_inv_loss"
+    - "vicreg_cov_loss"
+    - "total_loss"
+    - "encoder_variance"
+    - "prediction_accuracy"
+
+checkpointing:
+  # Checkpoint settings
+  save_latest_interval: 2500
+  save_best_interval: 5000
+  keep_top_k: 3
+  prune_old_checkpoints: true
+  
+  # Model types to save
+  model_types:
+    - "world"
+    - "encoder_target"
+
+promotion:
+  # Promotion gate settings
+  gates:
+    B_to_C:
+      jepa_val_energy_reduction:
+        min: 0.20  # 20% reduction from start
+      encoder_variance:
+        min: 0.1  # prevent collapse

@@ -1,0 +1,244 @@
+# Evaluation Scenarios Configuration
+# Defines scenarios, waypoints, seeds, and success criteria for evaluation
+
+scenarios:
+  basic:
+    name: "Basic"
+    description: "Basic Doom scenario with simple navigation and combat"
+    config:
+      scenario: "basic"
+      screen_width: 128
+      screen_height: 72
+      screen_channels: 1
+      frame_skip: 4
+      action_repeat: 1
+      max_episode_steps: 2100
+      doom_skill: 3
+      doom_visible: false
+      doom_sound: false
+      doom_allow_all_actions: true
+    
+    waypoints:
+      - name: "start"
+        position: [0.0, 0.0]
+        type: "spawn"
+      - name: "exit"
+        position: [100.0, 100.0]
+        type: "goal"
+    
+    seeds: [42, 123, 456, 789, 101112]
+    episode_length: 2100
+    
+    success_criteria:
+      min_success_rate: 0.25
+      max_stall_percentage: 0.3
+      max_time_to_exit: 1800
+      min_kills: 1
+      max_deaths: 3
+
+  deadly_corridor:
+    name: "Deadly Corridor"
+    description: "Corridor with enemies on both sides"
+    config:
+      scenario: "deadly_corridor"
+      screen_width: 128
+      screen_height: 72
+      screen_channels: 1
+      frame_skip: 4
+      action_repeat: 1
+      max_episode_steps: 2100
+      doom_skill: 3
+      doom_visible: false
+      doom_sound: false
+      doom_allow_all_actions: true
+    
+    waypoints:
+      - name: "start"
+        position: [0.0, 0.0]
+        type: "spawn"
+      - name: "corridor_entrance"
+        position: [20.0, 0.0]
+        type: "checkpoint"
+      - name: "corridor_middle"
+        position: [50.0, 0.0]
+        type: "checkpoint"
+      - name: "corridor_exit"
+        position: [80.0, 0.0]
+        type: "checkpoint"
+      - name: "goal"
+        position: [100.0, 0.0]
+        type: "goal"
+    
+    seeds: [42, 123, 456, 789, 101112]
+    episode_length: 2100
+    
+    success_criteria:
+      min_success_rate: 0.2
+      max_stall_percentage: 0.25
+      max_time_to_exit: 2000
+      min_kills: 3
+      max_deaths: 2
+
+  defend_the_center:
+    name: "Defend the Center"
+    description: "Defend a central position from enemies"
+    config:
+      scenario: "defend_the_center"
+      screen_width: 128
+      screen_height: 72
+      screen_channels: 1
+      frame_skip: 4
+      action_repeat: 1
+      max_episode_steps: 2100
+      doom_skill: 3
+      doom_visible: false
+      doom_sound: false
+      doom_allow_all_actions: true
+    
+    waypoints:
+      - name: "center"
+        position: [50.0, 50.0]
+        type: "defend"
+        radius: 10.0
+    
+    seeds: [42, 123, 456, 789, 101112]
+    episode_length: 2100
+    
+    success_criteria:
+      min_success_rate: 0.3
+      max_stall_percentage: 0.2
+      min_kills: 5
+      max_deaths: 1
+      min_survival_time: 1500
+
+  my_way_home:
+    name: "My Way Home"
+    description: "Navigate through maze to reach home"
+    config:
+      scenario: "my_way_home"
+      screen_width: 128
+      screen_height: 72
+      screen_channels: 1
+      frame_skip: 4
+      action_repeat: 1
+      max_episode_steps: 2100
+      doom_skill: 3
+      doom_visible: false
+      doom_sound: false
+      doom_allow_all_actions: true
+    
+    waypoints:
+      - name: "start"
+        position: [0.0, 0.0]
+        type: "spawn"
+      - name: "key_1"
+        position: [25.0, 25.0]
+        type: "key"
+        required: true
+      - name: "key_2"
+        position: [75.0, 25.0]
+        type: "key"
+        required: true
+      - name: "home"
+        position: [50.0, 100.0]
+        type: "goal"
+    
+    seeds: [42, 123, 456, 789, 101112]
+    episode_length: 2100
+    
+    success_criteria:
+      min_success_rate: 0.15
+      max_stall_percentage: 0.35
+      max_time_to_exit: 2000
+      min_keys_collected: 2
+
+  take_cover:
+    name: "Take Cover"
+    description: "Survive while taking cover from enemies"
+    config:
+      scenario: "take_cover"
+      screen_width: 128
+      screen_height: 72
+      screen_channels: 1
+      frame_skip: 4
+      action_repeat: 1
+      max_episode_steps: 2100
+      doom_skill: 3
+      doom_visible: false
+      doom_sound: false
+      doom_allow_all_actions: true
+    
+    waypoints:
+      - name: "cover_1"
+        position: [20.0, 20.0]
+        type: "cover"
+      - name: "cover_2"
+        position: [80.0, 20.0]
+        type: "cover"
+      - name: "cover_3"
+        position: [50.0, 80.0]
+        type: "cover"
+    
+    seeds: [42, 123, 456, 789, 101112]
+    episode_length: 2100
+    
+    success_criteria:
+      min_success_rate: 0.4
+      max_stall_percentage: 0.15
+      min_survival_time: 1800
+      max_deaths: 1
+      min_kills: 2
+
+# Global evaluation settings
+evaluation:
+  # General settings
+  num_episodes_per_scenario: 50
+  num_episodes_per_seed: 10
+  max_episodes_per_scenario: 100
+  
+  # Performance targets
+  performance_targets:
+    cold_start_time: 2.0  # seconds
+    median_action_time: 0.008  # seconds (8ms)
+    max_action_time: 0.016  # seconds (16ms)
+    max_memory_usage: 4096  # MB
+  
+  # Metrics to compute
+  metrics:
+    - "success_rate"
+    - "kills_per_episode"
+    - "deaths_per_episode"
+    - "time_to_first_kill"
+    - "ammo_per_kill"
+    - "stall_percentage"
+    - "aim_alignment_error"
+    - "waypoint_completion_time"
+    - "adversarial_gap"
+    - "episode_length"
+    - "total_reward"
+    - "health_remaining"
+    - "ammo_remaining"
+  
+  # Adversarial evaluation
+  adversarial:
+    enabled: true
+    epsilon_values: [0.1, 0.3, 0.5]
+    num_adv_episodes: 20
+    attack_methods: ["pgd", "fgsm", "random"]
+  
+  # Visualization settings
+  visualization:
+    enabled: false
+    num_viz_episodes: 5
+    save_heatmaps: true
+    save_reticle_overlay: true
+    save_action_sequences: true
+    output_dir: "eval/viz"
+  
+  # Output settings
+  output:
+    save_detailed_logs: true
+    save_episode_traces: false
+    save_metrics_csv: true
+    save_summary_json: true
+    compression: "gzip"

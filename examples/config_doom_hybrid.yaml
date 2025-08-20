@@ -1,0 +1,222 @@
+# Hybrid Doom Agent Configuration
+# This configuration enables both Mode-1 (reactive policy) and Mode-2 (planning) control
+
+# Environment Configuration
+vizdoom:
+  scenario: "basic"
+  resolution: [128, 72]
+  frame_skip: 4
+  grayscale: true
+  stack_frames: 4
+  action_repeat: 2
+  render: false
+
+# Encoder Configuration (IMPALA CNN)
+encoder:
+  type: "impala"
+  in_channels: 4
+  base_channels: 16
+  latent_dim: 256
+  input_height: 72
+  input_width: 128
+
+# RNN Core Configuration
+core:
+  type: "lstm"  # or "gru"
+  hidden_size: 256
+  num_layers: 1
+  dropout: 0.0
+  bidirectional: false
+  batch_first: true
+  use_rnn: true
+
+# Policy Configuration (Mode-1)
+policy:
+  algo: "appo"
+  input_dim: 256
+  action_dim: 7
+  hidden_dim: 256
+  num_layers: 2
+  activation: "relu"
+  action_type: "discrete"  # or "multi_binary"
+  multi_binary: false
+  n_buttons: 0
+  use_layer_norm: true
+  use_feature_norm: true
+  ppo_clip: 0.2
+  entropy_coef: 0.005
+  value_coef: 0.5
+
+# Hybrid Control Configuration
+hybrid:
+  engage_threshold: 0.6
+  ammo_min_threshold: 3
+  engage_cooldown_frames: 6
+  health_critical_threshold: 30.0
+  ammo_low_threshold: 10
+
+# Planner Configuration (Mode-2)
+planner:
+  horizon: 12
+  num_candidates: 512
+  mix:
+    random_ratio: 0.6
+    option_ratio: 0.3
+    hybrid_ratio: 0.1
+  engage_bias: 0.8
+  navigation_bias: 0.2
+
+# Meta World Model Configuration
+meta_world:
+  adapters:
+    rank: 8
+    ema_beta: 0.9
+    delta_clip: 1.0
+    layers: ["upd.2", "upd.4"]
+  use_meta: true
+  meta_context_size: 64
+
+# Contrastive Learning Configuration
+contrastive:
+  loss: "vicreg"  # or "infonce"
+  augmentation: "doom_safe"
+  momentum_beta: 0.99
+  temperature: 0.1
+  queue_size: 65536
+  use_teacher: true
+
+# Adversarial Training Configuration
+adversarial:
+  epsilon: 0.5
+  lambda: 0.1
+  domain_randomization: true
+  pgd_steps: 10
+  trades_consistency: true
+
+# Intrinsic Cost Configuration
+intrinsic_cost:
+  w_damage: 5.0
+  w_ammo: 0.05
+  w_stall: 0.5
+  w_density: 0.2
+  w_focus: 0.4
+  w_align: 0.3
+  stall_floor: 0.02
+  damage_scale: 1.0
+  ammo_scale: 1.0
+
+# Training Configuration
+training:
+  device: "cuda"
+  batch_size: 64
+  num_envs: 8
+  max_episodes: 1000
+  max_steps_per_episode: 1000
+  learning_rate: 3e-4
+  gamma: 0.99
+  gae_lambda: 0.95
+  value_loss_coef: 0.5
+  entropy_coef: 0.005
+  max_grad_norm: 0.5
+  use_amp: true
+  compile_models: true
+  pin_memory: true
+  num_workers: 4
+
+# APPO-specific Configuration
+appo:
+  ppo_epochs: 4
+  ppo_clip: 0.2
+  value_clip: 0.2
+  target_kl: 0.01
+  use_gae: true
+  use_linear_lr_decay: true
+  use_linear_clip_decay: true
+
+# Goal Management Configuration
+goals:
+  scenario_name: "basic"
+  waypoints:
+    - ["start", [0.0, 0.0]]
+    - ["waypoint_1", [50.0, 25.0]]
+    - ["waypoint_2", [100.0, 50.0]]
+    - ["exit", [150.0, 75.0]]
+  target_kills: 5
+  required_items: ["key_card", "health_pack"]
+  max_time: 300.0
+  health_threshold: 30.0
+  ammo_threshold: 10
+
+# FSM Configuration
+fsm:
+  engage_threshold: 0.6
+  ammo_min_threshold: 3
+  engage_cooldown_frames: 6
+  health_critical_threshold: 30.0
+  ammo_low_threshold: 10
+
+# Event Bus Configuration
+event_bus:
+  max_subscribers: 100
+  async_processing: true
+  event_history_size: 1000
+
+# Inference Configuration
+inference:
+  batch_size: 512
+  use_amp: true
+  pin_memory: true
+  num_workers: 4
+  max_latency_ms: 8.0
+
+# Monitoring Configuration
+monitoring:
+  save_debug_frames: false
+  debug_frame_interval: 100
+  log_telemetry: true
+  telemetry_interval: 10
+  save_heatmaps: false
+  heatmap_interval: 50
+
+# Logging Configuration
+logging:
+  level: "INFO"
+  save_logs: true
+  log_dir: "logs"
+  tensorboard: true
+  wandb: false
+  wandb_project: "wavejepa_hybrid"
+
+# Checkpoint Configuration
+checkpoint:
+  save_interval: 100
+  save_dir: "checkpoints"
+  keep_last_n: 5
+  save_optimizer: true
+  save_scheduler: true
+
+# Evaluation Configuration
+evaluation:
+  eval_interval: 50
+  num_eval_episodes: 10
+  eval_envs: 4
+  save_videos: false
+  video_dir: "videos"
+
+# Performance Configuration
+performance:
+  use_channels_last: true
+  cudnn_benchmark: true
+  compile_models: true
+  use_amp: true
+  pin_memory: true
+  num_workers: 4
+  prefetch_factor: 2
+
+# Debug Configuration
+debug:
+  verbose: false
+  profile: false
+  memory_tracking: false
+  gradient_checking: false
+  save_intermediate: false

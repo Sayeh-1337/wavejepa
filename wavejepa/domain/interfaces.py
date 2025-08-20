@@ -32,7 +32,7 @@ class AgentState(Enum):
     ENGAGE = "engage"
     EVADE = "evade"
     RELOAD = "reload"
-    NAVIGATE_TO_GOAL = "navigate_to_goal"
+    NAVIGATE = "navigate"
     COMPLETE = "complete"
 
 
@@ -166,6 +166,88 @@ class EventBus(Protocol):
             event_type: Type of event to unsubscribe from
             handler: Callback function to remove
         """
+        ...
+
+
+class Policy(Protocol):
+    """Reactive policy for Mode-1 control (APPO-style)."""
+    
+    def act(self, latent: LatentGrid, deterministic: bool = False) -> Tuple[Action, Dict[str, Any]]:
+        """Sample action from policy.
+        
+        Args:
+            latent: Current latent state
+            deterministic: Whether to use deterministic action selection
+            
+        Returns:
+            Tuple of (action, info_dict)
+        """
+        ...
+    
+    def log_prob(self, latent: LatentGrid, action: Action) -> Tensor:
+        """Get log probability of action under policy.
+        
+        Args:
+            latent: Current latent state
+            action: Action taken
+            
+        Returns:
+            Log probability tensor
+        """
+        ...
+    
+    def value(self, latent: LatentGrid) -> Value:
+        """Get value estimate for latent state.
+        
+        Args:
+            latent: Current latent state
+            
+        Returns:
+            Value estimate
+        """
+        ...
+    
+    def entropy(self, latent: LatentGrid) -> float:
+        """Get policy entropy for latent state.
+        
+        Args:
+            latent: Current latent state
+            
+        Returns:
+            Policy entropy
+        """
+        ...
+
+
+class CoreRNN(Protocol):
+    """RNN core for temporal processing in Mode-1."""
+    
+    def forward(self, latent: LatentGrid, hidden_state: Optional[Tensor] = None) -> Tuple[LatentGrid, Tensor]:
+        """Process latent through RNN core.
+        
+        Args:
+            latent: Current latent state
+            hidden_state: Previous hidden state (optional)
+            
+        Returns:
+            Tuple of (processed_latent, new_hidden_state)
+        """
+        ...
+    
+    def reset_hidden(self, batch_size: int) -> Tensor:
+        """Reset hidden state for new episode.
+        
+        Args:
+            batch_size: Batch size for hidden state
+            
+        Returns:
+            Initial hidden state
+        """
+        ...
+    
+    @property
+    def hidden_size(self) -> int:
+        """Get hidden state size."""
         ...
 
 

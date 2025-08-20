@@ -1,0 +1,233 @@
+# Phase C: Hybrid Joint Training Configuration
+# Train APPO (Phase A) + JEPA (Phase B) together with MPC planner
+
+train:
+  # Training parameters
+  total_steps: 1500000
+  eval_interval: 10000
+  checkpoint_interval: 5000
+  log_interval: 100
+  
+  # Environment settings
+  actors: 96
+  rollout_len: 64
+  batch_size: 512
+  num_epochs: 2
+  num_minibatches: 4
+  
+  # Performance optimizations
+  amp: true
+  compile: true
+  channels_last: true
+  cudnn_benchmark: true
+  pin_memory: true
+  num_workers: 8
+  
+  # Augmentations (same as Phase A)
+  augmentations:
+    random_resized_crop:
+      scale: [0.8, 1.0]
+      ratio: [0.9, 1.1]
+    color_jitter:
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.1
+    gaussian_blur:
+      kernel_size: 3
+      sigma: [0.1, 0.5]
+
+policy:
+  # APPO hyperparameters (same as Phase A)
+  lr: 3e-4
+  ppo_clip: 0.2
+  entropy_coef: 0.005
+  value_coef: 0.5
+  gamma: 0.99
+  gae_lambda: 0.95
+  
+  # Network architecture
+  hidden_dim: 256
+  num_layers: 2
+  activation: "relu"
+  use_layer_norm: true
+  use_feature_norm: true
+  
+  # Action space
+  action_type: "discrete"
+  action_dim: 7
+  multi_binary: false
+
+jepa:
+  # JEPA hyperparameters (same as Phase B)
+  lr: 1e-4
+  ema_beta: 0.99
+  energy_type: "cosine"
+  energy_scale: 1.0
+  
+  # VICReg settings
+  vicreg:
+    var_weight: 1.0
+    inv_weight: 1.0
+    cov_weight: 0.01
+    std_weight: 1.0
+  
+  # Prediction horizon
+  prediction_horizon: 8
+  context_length: 4
+
+# Gradient balancing (PCGrad/GradNorm)
+gradient_balancing:
+  method: "pcgrad"  # or "gradnorm"
+  initial_weights:
+    policy: 1.0
+    jepa: 0.5
+    vicreg: 0.1
+  
+  # Weight adaptation
+  adaptation_rate: 0.01
+  target_weights:
+    policy: 1.0
+    jepa: 0.8
+    vicreg: 0.2
+  
+  # Stability settings
+  min_weight: 0.1
+  max_weight: 2.0
+  stability_threshold: 0.1
+
+planner:
+  # MPC planner settings
+  horizon: 12
+  num_candidates: 512
+  num_rollouts: 64
+  temperature: 1.0
+  
+  # Candidate mixer settings
+  mix:
+    random_ratio: 0.6
+    option_ratio: 0.3
+    hybrid_ratio: 0.1
+  
+  # Policy priors integration
+  use_policy_priors: true
+  prior_weight: 0.3
+  temperature_decay: 0.95
+
+encoder:
+  # Encoder settings (same as Phase A)
+  in_channels: 4
+  base_channels: 16
+  latent_dim: 256
+  input_height: 72
+  input_width: 128
+  use_rnn: true
+  rnn_type: "lstm"
+  rnn_hidden_size: 256
+
+rnn:
+  # RNN core settings (same as Phase A)
+  hidden_size: 256
+  num_layers: 1
+  dropout: 0.1
+  bidirectional: false
+
+environment:
+  # ViZDoom settings (same as Phase A)
+  scenario: "basic"
+  screen_width: 128
+  screen_height: 72
+  screen_channels: 1
+  frame_skip: 4
+  action_repeat: 1
+  max_episode_steps: 2100
+  
+  # Game settings
+  doom_skill: 3
+  doom_visible: false
+  doom_sound: false
+  doom_allow_all_actions: true
+
+hybrid_gate:
+  # FSM settings (same as Phase A)
+  engage_threshold: 0.6
+  ammo_min_threshold: 3
+  engage_cooldown_frames: 6
+  health_critical_threshold: 30.0
+  ammo_low_threshold: 10
+
+intrinsic_cost:
+  # Intrinsic motivation weights (same as Phase A)
+  w_damage: 5.0
+  w_ammo: 0.05
+  w_stall: 0.5
+  w_density: 0.2
+  w_focus: 0.4
+  w_align: 0.3
+  stall_floor: 0.02
+  damage_scale: 1.0
+  ammo_scale: 1.0
+
+evaluation:
+  # Evaluation settings
+  num_episodes: 50
+  scenarios:
+    - "basic"
+    - "deadly_corridor"
+    - "defend_the_center"
+    - "my_way_home"
+  seeds: [42, 123, 456, 789, 101112]
+  
+  # Success criteria
+  min_success_rate: 0.5
+  max_stall_percentage: 0.15
+  max_time_to_first_kill: 200
+
+logging:
+  # Logging settings
+  use_wandb: false
+  wandb_project: "wavejepa"
+  wandb_run_name: null
+  log_level: "INFO"
+  
+  # Metrics to track
+  tracked_metrics:
+    - "success_rate"
+    - "kills_per_episode"
+    - "deaths_per_episode"
+    - "time_to_first_kill"
+    - "ammo_per_kill"
+    - "stall_percentage"
+    - "policy_loss"
+    - "value_loss"
+    - "jepa_energy"
+    - "vicreg_loss"
+    - "total_loss"
+    - "gradient_weights"
+    - "planner_usage"
+    - "mode_1_usage"
+    - "mode_2_usage"
+
+checkpointing:
+  # Checkpoint settings
+  save_latest_interval: 5000
+  save_best_interval: 10000
+  keep_top_k: 3
+  prune_old_checkpoints: true
+  
+  # Model types to save
+  model_types:
+    - "hybrid"
+    - "policy"
+    - "world"
+    - "encoder"
+    - "rnn"
+
+promotion:
+  # Promotion gate settings
+  gates:
+    C_to_D:
+      success_rate:
+        min: 0.5
+      stall_percentage:
+        max: 0.15
